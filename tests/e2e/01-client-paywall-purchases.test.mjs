@@ -174,7 +174,7 @@ describe("01 — Client Paywall, RevenueCat Purchases & Premium Quota (Items 1, 
 		);
 	});
 
-	test("T1-I1-04: app/index.tsx eyebrow Pressable wires handleEyebrowPress and initializes devMenuVisible to false", () => {
+	test("T1-I1-04: app/index.tsx eyebrow Pressable wires handleEyebrowPress and useHomeController initializes devMenuVisible to false", () => {
 		const ast = parseTsxAst("app/index.tsx");
 		const pressables = findJsxElements(ast, "Pressable");
 		const hasEyebrowPressable = pressables.some((el) =>
@@ -195,14 +195,15 @@ describe("01 — Client Paywall, RevenueCat Purchases & Premium Quota (Items 1, 
 			"Eyebrow Pressable must bind handleEyebrowPress",
 		);
 
+		const ctrlAst = parseTsxAst("shared/hooks/useHomeController.ts");
 		let devMenuInitFalse = false;
-		walkAst(ast, (node) => {
+		walkAst(ctrlAst, (node) => {
 			if (
 				ts.isVariableDeclaration(node) &&
 				ts.isArrayBindingPattern(node.name) &&
 				node.initializer &&
 				ts.isCallExpression(node.initializer) &&
-				getNodeText(ast, node.initializer.expression) === "useState"
+				getNodeText(ctrlAst, node.initializer.expression) === "useState"
 			) {
 				const first = node.name.elements[0];
 				const arg0 = node.initializer.arguments[0];
@@ -318,21 +319,32 @@ describe("01 — Client Paywall, RevenueCat Purchases & Premium Quota (Items 1, 
 		}
 	});
 
-	test("T2-I1-09: app/index.tsx custom region code validates empty input before applyOverride", () => {
-		const source = readRepoFile("app/index.tsx");
+	test("T2-I1-09: DevDiagnosticsModal custom region code validates empty input before onApplyOverride", () => {
+		const source = readRepoFile("shared/components/DevDiagnosticsModal.tsx");
 		assert.match(
 			source,
 			/if\s*\(\s*!trimmed\s*\)/,
-			"Empty custom region code should be rejected before applyOverride",
+			"Empty custom region code should be rejected before onApplyOverride",
 		);
 	});
 
-	test("T2-I1-10: app/index.tsx Travel Mode modal gates Dev Diagnostics and applyOverride behind __DEV__ or isPremium", () => {
+	test("T2-I1-10: app/index.tsx gates DevDiagnosticsModal, RegionAtlasModal, and applyOverride behind __DEV__ or isPremium", () => {
 		const source = readRepoFile("app/index.tsx");
+		const diagSrc = readRepoFile("shared/components/DevDiagnosticsModal.tsx");
 		assert.match(
 			source,
-			/visible=\{devMenuVisible\s*&&\s*\(__DEV__\s*\|\|\s*isPremium\)\}/,
-			"Modal visibility must require (__DEV__ || isPremium)",
+			/\{__DEV__\s*&&\s*\(\s*<DevDiagnosticsModal/,
+			"DevDiagnosticsModal must be gated strictly behind __DEV__",
+		);
+		assert.match(
+			diagSrc,
+			/if\s*\(\s*!__DEV__\s*\)\s*return\s+null/,
+			"DevDiagnosticsModal must also short-circuit to null when !__DEV__",
+		);
+		assert.match(
+			source,
+			/<RegionAtlasModal[\s\S]{0,120}visible=\{atlasModalVisible\s*&&\s*isPremium\}/,
+			"RegionAtlasModal visibility must require isPremium",
 		);
 		assert.match(
 			source,
@@ -677,12 +689,12 @@ describe("01 — Client Paywall, RevenueCat Purchases & Premium Quota (Items 1, 
 		}
 	});
 
-	test("T1-I7-05: app/index.tsx refreshes quota/premium on AppState foreground transition", () => {
-		const ast = parseTsxAst("app/index.tsx");
+	test("T1-I7-05: useHomeController refreshes quota/premium on AppState foreground transition", () => {
+		const ast = parseTsxAst("shared/hooks/useHomeController.ts");
 		const calls = findCallExpressions(ast, "AppState.addEventListener");
 		assert.ok(
 			calls.length >= 1,
-			"app/index.tsx must register an AppState.addEventListener handler",
+			"shared/hooks/useHomeController.ts must register an AppState.addEventListener handler",
 		);
 
 		const quotaFnNames = new Set([
@@ -922,14 +934,16 @@ describe("01 — Client Paywall, RevenueCat Purchases & Premium Quota (Items 1, 
 		}
 	});
 
-	test("T3-01-04: app/_layout.tsx and app/index.tsx wire initPurchases + subscribeToPremiumUpdates + __DEV__ gate", () => {
+	test("T3-01-04: app/_layout.tsx, app/index.tsx, and useHomeController wire initPurchases + subscribeToPremiumUpdates + __DEV__ gate", () => {
 		const layoutSrc = readRepoFile("app/_layout.tsx");
 		const indexSrc = readRepoFile("app/index.tsx");
+		const ctrlSrc = readRepoFile("shared/hooks/useHomeController.ts");
 		assert.match(layoutSrc, /initPurchases\s*\(/);
 		assert.ok(
 			/subscribeToPremiumUpdates/.test(layoutSrc) ||
-				/subscribeToPremiumUpdates/.test(indexSrc),
-			"Either app/_layout.tsx or app/index.tsx must subscribe to subscribeToPremiumUpdates",
+				/subscribeToPremiumUpdates/.test(indexSrc) ||
+				/subscribeToPremiumUpdates/.test(ctrlSrc),
+			"app/_layout.tsx, app/index.tsx, or useHomeController.ts must subscribe to subscribeToPremiumUpdates",
 		);
 		assert.match(indexSrc, /handleEyebrowPress/);
 		assert.match(indexSrc, /__DEV__/);

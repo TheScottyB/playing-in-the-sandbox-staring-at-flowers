@@ -62,30 +62,43 @@ describe("M1 static contracts & R4 remediation", () => {
 		assert.match(modal, /Platform\.select<ViewStyle>/);
 	});
 
-	it("enforces __DEV__ Travel Mode guards, regional chips, 404 cascade & search placeholder params in app/index.tsx", () => {
+	it("enforces __DEV__ Travel Mode guards, regional atlas/chips, 404 cascade & search placeholder params across decomposed Home modules", () => {
 		const indexSrc = readRepoFile("app/index.tsx");
+		const ctrlSrc = readRepoFile("shared/hooks/useHomeController.ts");
+		const dailySrc = readRepoFile("shared/hooks/useDailySpecimen.ts");
+		const diagSrc = readRepoFile("shared/components/DevDiagnosticsModal.tsx");
+		const atlasSrc = readRepoFile("shared/components/RegionAtlasModal.tsx");
+		const searchSrc = readRepoFile("shared/components/FieldIndexModal.tsx");
 		assert.match(
 			indexSrc,
 			/function handleEyebrowPress\(\) \{\s*if \(!__DEV__\) return;/,
 		);
-		assert.match(indexSrc, /if \(__DEV__ && devMenuVisible\)/);
+		assert.match(ctrlSrc, /if \(__DEV__ && devMenuVisible\)/);
 		assert.match(indexSrc, /if \(!__DEV__ && !isPremium\) return;/);
-		assert.match(
-			indexSrc,
-			/visible=\{devMenuVisible && \(__DEV__ \|\| isPremium\)\}/,
+		assert.match(indexSrc, /\{__DEV__ && \(\s*<DevDiagnosticsModal/);
+		assert.match(indexSrc, /visible=\{atlasModalVisible && isPremium\}/);
+		assert.match(diagSrc, /if \(!__DEV__\) return null;/);
+		assert.match(diagSrc, /Diagnostics/);
+		assert.match(atlasSrc, /from "@\/lib\/regionAtlas"/);
+		assert.match(atlasSrc, /getAtlasGroups/);
+		assert.match(atlasSrc, /searchAtlasRegions/);
+		assert.match(diagSrc, /"MX-MEX"/);
+		assert.match(diagSrc, /"RU-MOW"/);
+		assert.match(diagSrc, /"CN-BJ"/);
+		assert.doesNotMatch(atlasSrc + diagSrc, /\{ code: "(MX|RU|CN)",/);
+		assert.doesNotMatch(
+			indexSrc + searchSrc + atlasSrc + diagSrc,
+			/Vector Vibe/,
 		);
-		assert.match(indexSrc, /\{__DEV__ && \(\s*<>\s*<Text[^>]*>\s*Diagnostics/);
-		assert.match(indexSrc, /"MX-MEX"/);
-		assert.match(indexSrc, /"RU-MOW"/);
-		assert.match(indexSrc, /"CN-BJ"/);
-		assert.doesNotMatch(indexSrc, /\{ code: "(MX|RU|CN)",/);
-		assert.doesNotMatch(indexSrc, /Vector Vibe/);
-		assert.doesNotMatch(indexSrc, /semantic embeddings/);
+		assert.doesNotMatch(
+			indexSrc + searchSrc + atlasSrc + diagSrc,
+			/semantic embeddings/,
+		);
 		assert.match(indexSrc, /source:\s*"search"/);
-		assert.match(indexSrc, /isPlaceholder:\s*(photo \? "0" : )?"1"/);
-		assert.match(indexSrc, /AppState\.addEventListener/);
-		assert.match(indexSrc, /getCachedFlower\(region\)/);
-		assert.match(indexSrc, /cached\.state === region/);
+		assert.match(indexSrc, /isPlaceholder:\s*(photoUri \? "0" : )?"1"/);
+		assert.match(ctrlSrc, /AppState\.addEventListener/);
+		assert.match(dailySrc, /getCachedFlower\(region\)/);
+		assert.match(dailySrc, /legacyCached\.state === region/);
 	});
 
 	it("prevents California Poppy midday.png misattribution in app/flower-detail.tsx", () => {

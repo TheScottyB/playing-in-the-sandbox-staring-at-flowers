@@ -18,20 +18,6 @@ function readRepoFile(relPath) {
 	return fs.readFileSync(path.join(ROOT, relPath), "utf8");
 }
 
-function parseAppIndexAst() {
-	const src = readRepoFile("app/index.tsx");
-	return {
-		src,
-		ast: ts.createSourceFile(
-			"app/index.tsx",
-			src,
-			ts.ScriptTarget.Latest,
-			true,
-			ts.ScriptKind.TSX,
-		),
-	};
-}
-
 function findFunctionBody(ast, src, name) {
 	let bodyText = null;
 	function visit(node) {
@@ -51,10 +37,35 @@ function findFunctionBody(ast, src, name) {
 
 describe("Tier 3 integration fixes: Travel Mode revocation, imageLoadFailed reset, Maestro & screenshot parity", () => {
 	it("clears Travel Mode override on !__DEV__ entitlement revocation in loadPremiumData, subscribeToPremiumUpdates, resolveEffectiveRegion, and handleUpdateLocation", () => {
-		const { src, ast } = parseAppIndexAst();
+		const parseTsx = (rel) => {
+			const src = readRepoFile(rel);
+			return {
+				src,
+				ast: ts.createSourceFile(
+					rel,
+					src,
+					ts.ScriptTarget.Latest,
+					true,
+					ts.ScriptKind.TSX,
+				),
+			};
+		};
+		const { src: ctrlSrc, ast: ctrlAst } = parseTsx(
+			"shared/hooks/useHomeController.ts",
+		);
+		const { src: dailySrc, ast: dailyAst } = parseTsx(
+			"shared/hooks/useDailySpecimen.ts",
+		);
 
-		const loadPremiumBody = findFunctionBody(ast, src, "loadPremiumData");
-		assert.ok(loadPremiumBody, "loadPremiumData must exist in app/index.tsx");
+		const loadPremiumBody = findFunctionBody(
+			ctrlAst,
+			ctrlSrc,
+			"loadPremiumData",
+		);
+		assert.ok(
+			loadPremiumBody,
+			"loadPremiumData must exist in shared/hooks/useHomeController.ts",
+		);
 		assert.match(loadPremiumBody, /isPremiumUserWithVerification\(/);
 		assert.match(loadPremiumBody, /!__DEV__\s*&&\s*verified\s*&&\s*!prem/);
 		assert.match(loadPremiumBody, /getRegionOverride\(/);
@@ -63,19 +74,19 @@ describe("Tier 3 integration fixes: Travel Mode revocation, imageLoadFailed rese
 		assert.match(loadPremiumBody, /setReloadKey/);
 
 		assert.match(
-			src,
+			ctrlSrc,
 			/subscribeToPremiumUpdates\(\(prem\)\s*=>\s*\{[\s\S]*?!__DEV__\s*&&\s*!prem[\s\S]*?getRegionOverride\(\)[\s\S]*?setRegionOverride\(\s*null\s*\)[\s\S]*?setActiveOverride\(\s*null\s*\)[\s\S]*?setReloadKey/,
 			"subscribeToPremiumUpdates must clear persisted override and reload on !__DEV__ revocation",
 		);
 
 		const resolveRegionBody = findFunctionBody(
-			ast,
-			src,
+			dailyAst,
+			dailySrc,
 			"resolveEffectiveRegion",
 		);
 		assert.ok(
 			resolveRegionBody,
-			"resolveEffectiveRegion must exist in app/index.tsx",
+			"resolveEffectiveRegion must exist in shared/hooks/useDailySpecimen.ts",
 		);
 		assert.match(resolveRegionBody, /if\s*\(\s*!__DEV__\s*\)/);
 		assert.match(resolveRegionBody, /getRegionOverride\(/);
@@ -85,13 +96,13 @@ describe("Tier 3 integration fixes: Travel Mode revocation, imageLoadFailed rese
 		assert.match(resolveRegionBody, /getRegion\(\)/);
 
 		const updateLocationBody = findFunctionBody(
-			ast,
-			src,
+			ctrlAst,
+			ctrlSrc,
 			"handleUpdateLocation",
 		);
 		assert.ok(
 			updateLocationBody,
-			"handleUpdateLocation must exist in app/index.tsx",
+			"handleUpdateLocation must exist in shared/hooks/useHomeController.ts",
 		);
 		assert.match(updateLocationBody, /hadOverride/);
 		assert.match(updateLocationBody, /setRegionOverride\(\s*null\s*\)/);
@@ -99,39 +110,41 @@ describe("Tier 3 integration fixes: Travel Mode revocation, imageLoadFailed rese
 		assert.match(updateLocationBody, /resetRegion\(\)/);
 		assert.match(
 			updateLocationBody,
-			/if\s*\(\s*permissionDenied\s*\)\s*\{[\s\S]*?if\s*\(\s*hadOverride\s*\)\s*\{[\s\S]*?setDayOffset\(\s*0\s*\)[\s\S]*?setReloadKey/,
+			/if\s*\(\s*permissionDenied\s*\)\s*\{[\s\S]*?if\s*\([\s\S]*?hadOverride[\s\S]*?setDayOffset\(\s*0\s*\)[\s\S]*?setReloadKey/,
 		);
 
-		const checkDevBody = findFunctionBody(ast, src, "checkDevData");
-		assert.ok(checkDevBody, "checkDevData must exist in app/index.tsx");
+		const checkDevBody = findFunctionBody(ctrlAst, ctrlSrc, "checkDevData");
+		assert.ok(
+			checkDevBody,
+			"checkDevData must exist in shared/hooks/useHomeController.ts",
+		);
 		assert.match(checkDevBody, /__DEV__\s*\|\|\s*isPremium/);
 		assert.match(checkDevBody, /setActiveOverride\(\s*null\s*\)/);
 	});
 
-	it("includes extractedImageUri and state.flower.isDefault in flowerIdentity so online recovery resets imageLoadFailed", () => {
-		const { src } = parseAppIndexAst();
-		const identityMatch = src.match(
-			/const flowerIdentity\s*=\s*state\.status === "ok"\s*\?\s*(`[^`]+`)/,
-		);
+	it("includes extractedImageUri and flower.isDefault in flowerIdentity so online recovery resets imageLoadFailed", () => {
+		const cardSrc = readRepoFile("shared/components/SpecimenCard.tsx");
+		const identityMatch = cardSrc.match(/const flowerIdentity\s*=\s*(`[^`]+`)/);
 		assert.ok(identityMatch, "flowerIdentity template literal must exist");
 		const template = identityMatch[1];
-		assert.match(template, /state\.flower\.state/);
-		assert.match(template, /state\.flower\.date/);
-		assert.match(template, /state\.flower\.common/);
+		assert.match(template, /flower\.state/);
+		assert.match(template, /flower\.date/);
+		assert.match(template, /flower\.common/);
 		assert.match(template, /extractedImageUri\s*\?\?\s*""/);
-		assert.match(template, /Boolean\(\s*state\.flower\.isDefault\s*\)/);
+		assert.match(template, /Boolean\(\s*flower\.isDefault\s*\)/);
 		assert.match(
-			src,
-			/useEffect\(\(\)\s*=>\s*\{\s*setFallbackImageUri\(null\);\s*setImageLoadFailed\(false\);\s*\},\s*\[flowerIdentity\]\)/,
+			cardSrc,
+			/useEffect\(\(\)\s*=>\s*\{\s*setFallbackImageUri\(null\);\s*setImageLoadFailed\(false\);[\s\S]{0,120}\},\s*\[flowerIdentity\]\)/,
 		);
 	});
 
 	it("focuses the search TextInput before inputText in capture_flow.yml and uses regex .*OFFLINE.* in error-states.yml", () => {
-		const { src: indexSrc } = parseAppIndexAst();
+		const searchSrc = readRepoFile("shared/components/FieldIndexModal.tsx");
+		const cardSrc = readRepoFile("shared/components/SpecimenCard.tsx");
 		const captureFlow = readRepoFile(".maestro/capture_flow.yml");
 		const errorFlow = readRepoFile(".maestro/error-states.yml");
 
-		const placeholderMatch = indexSrc.match(
+		const placeholderMatch = searchSrc.match(
 			/placeholder="(e\.g\. purple spring poppy[^"]+)"/,
 		);
 		assert.ok(placeholderMatch, "Search TextInput placeholder must exist");
@@ -149,7 +162,7 @@ describe("Tier 3 integration fixes: Travel Mode revocation, imageLoadFailed rese
 			"capture_flow.yml must tap the search TextInput placeholder before inputText",
 		);
 
-		assert.match(indexSrc, /OFFLINE · ARCHIVE/);
+		assert.match(cardSrc, /OFFLINE · ARCHIVE/);
 		assert.match(errorFlow, /when:\s*\n\s*visible:\s*"\.\*OFFLINE\.\*"/);
 		assert.match(errorFlow, /-\s*assertVisible:\s*"\.\*OFFLINE\.\*"/);
 		assert.doesNotMatch(errorFlow, /visible:\s*"OFFLINE"/);
@@ -668,6 +681,7 @@ const VIRTUAL_MODULES = {
 			addEventListener() { return { remove() {} }; },
 		};
 		export const Linking = { openSettings() {} };
+		export const Share = { share: async () => ({ action: "sharedAction" }) };
 		export const StyleSheet = { create: (s) => s, absoluteFill: {} };
 		export function useWindowDimensions() { return { width: 390, height: 844 }; }
 		export const ActivityIndicator = "ActivityIndicator";
@@ -718,6 +732,8 @@ const VIRTUAL_MODULES = {
 	"@/hooks/useOnline": "export function useOnline() { return true; }",
 	"@/shared/components/PremiumModal": "export default 'PremiumModal';",
 	"@/styles/home.styles": "export const styles = new Proxy({}, { get: () => ({}) });",
+	"@/styles/modals.styles": "export const modalStyles = new Proxy({}, { get: () => ({}) });",
+	"@/constants/brand": "export const PALETTE = { ink: '#0a0a0c', inkSoft: '#1a1916', cream: '#e9e3d2', creamHi: '#f1ecde', creamLo: '#ddd5c0', paper: '#fff', paperStrong: 'rgba(255,255,255,0.9)', paperBright: 'rgba(255,255,255,0.88)', paperHigh: 'rgba(255,255,255,0.85)', paperMid: 'rgba(255,255,255,0.75)', paperSoft: 'rgba(255,255,255,0.7)', paperDim: 'rgba(255,255,255,0.68)', paperFaint: 'rgba(255,255,255,0.6)', paperLow: 'rgba(255,255,255,0.55)', paperGhost: 'rgba(255,255,255,0.5)', hairline: 'rgba(255,255,255,0.25)', hairlineInk: 'rgba(10,10,12,0.35)', accent: '#f2b8da', accentDeep: '#7e90d8', accentInk: '#0a0a0c' }; export const TYPE = { serif: 'serif' }; export const RADIUS = { card: 18, button: 17, pill: 999 }; export const EYEBROW = { base: { fontSize: 11, letterSpacing: 2.4, fontWeight: '600' }, small: { fontSize: 10, letterSpacing: 2.8, fontWeight: '600' }, tiny: { fontSize: 9, letterSpacing: 2, fontWeight: '600' } };",
 	"@/data/defaults": \`
 		export const DEFAULT_FLOWER = {
 			common: "California Poppy",
@@ -780,6 +796,13 @@ registerHooks({
 		}
 		if (url.startsWith("file://")) {
 			const cleanPath = fileURLToPath(url.split("?")[0]);
+			if (cleanPath.endsWith(".json")) {
+				return {
+					shortCircuit: true,
+					format: "module",
+					source: "export default " + fs.readFileSync(cleanPath, "utf8") + ";",
+				};
+			}
 			if (cleanPath.endsWith(".ts") || cleanPath.endsWith(".tsx")) {
 				const src = fs.readFileSync(cleanPath, "utf8");
 				const out = ts.transpileModule(src, {

@@ -143,7 +143,8 @@ export const AppState = {
 `;
 		case "@react-native-async-storage/async-storage":
 			return `
-const store = () => globalThis.__E2E_MOCKS__.asyncStorage;
+const capturedStore = globalThis.__E2E_MOCKS__?.asyncStorage;
+const store = () => globalThis.__E2E_MOCKS__?.asyncStorage ?? capturedStore;
 export default {
 	async getItem(k) { return store().has(k) ? store().get(k) : null; },
 	async setItem(k, v) { store().set(k, String(v)); },

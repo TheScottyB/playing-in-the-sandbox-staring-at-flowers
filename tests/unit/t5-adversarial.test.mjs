@@ -77,7 +77,8 @@ const ALIAS_PREFIXES = [
 const VIRTUAL_MODULES = {
 	"react": \`
 		export const runtime = {
-			states: [],
+			instances: new Map(),
+			activeInst: null,
 			effects: [],
 			hookIdx: 0,
 			renderScheduled: false,
@@ -85,22 +86,72 @@ const VIRTUAL_MODULES = {
 			componentFn: null,
 			onRender: null,
 		};
-		export function resetRuntime(fn, onRender = null) {
-			for (const slot of runtime.states) {
+		function cleanupInstance(inst) {
+			for (const slot of inst.states) {
 				if (slot && typeof slot === "object" && "cleanup" in slot && typeof slot.cleanup === "function") {
 					slot.cleanup();
 				}
 			}
-			runtime.states = [];
+		}
+		export function resetRuntime(fn, onRender = null) {
+			for (const inst of runtime.instances.values()) {
+				cleanupInstance(inst);
+			}
+			runtime.instances = new Map();
+			runtime.activeInst = null;
 			runtime.effects = [];
 			runtime.hookIdx = 0;
 			runtime.renderScheduled = false;
 			runtime.componentFn = fn;
 			runtime.onRender = onRender;
 		}
+		function expandNode(node, path, seen) {
+			if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") {
+				return node;
+			}
+			if (Array.isArray(node)) {
+				return node.map((item, i) => expandNode(item, path + "[" + i + "]", seen));
+			}
+			if (typeof node.type === "function") {
+				const keyPart = node.key ?? "";
+				const instKey = path + ":" + (node.type.name || "anon") + ":" + keyPart;
+				let inst = runtime.instances.get(instKey);
+				if (!inst || inst.fn !== node.type) {
+					if (inst) cleanupInstance(inst);
+					inst = { states: [], fn: node.type };
+					runtime.instances.set(instKey, inst);
+				}
+				seen.add(instKey);
+				const prevInst = runtime.activeInst;
+				const prevIdx = runtime.hookIdx;
+				runtime.activeInst = inst;
+				runtime.hookIdx = 0;
+				const rendered = node.type(node.props || {});
+				runtime.activeInst = prevInst;
+				runtime.hookIdx = prevIdx;
+				return expandNode(rendered, instKey, seen);
+			}
+			if (node.props && "children" in node.props) {
+				return {
+					...node,
+					props: {
+						...node.props,
+						children: expandNode(node.props.children, path + "/" + String(node.type), seen),
+					},
+				};
+			}
+			return node;
+		}
 		export function renderOnce() {
-			runtime.hookIdx = 0;
-			runtime.currentTree = runtime.componentFn();
+			const seen = new Set();
+			const tree = expandNode({ type: runtime.componentFn, props: {} }, "root", seen);
+			for (const [k, inst] of runtime.instances.entries()) {
+				if (!seen.has(k)) {
+					cleanupInstance(inst);
+					runtime.instances.delete(k);
+				}
+			}
+			runtime.currentTree = tree;
 			if (runtime.onRender) runtime.onRender(runtime.currentTree);
 			const pending = runtime.effects.splice(0);
 			for (const eff of pending) {
@@ -110,14 +161,15 @@ const VIRTUAL_MODULES = {
 			return runtime.currentTree;
 		}
 		export function useState(init) {
+			const inst = runtime.activeInst;
 			const idx = runtime.hookIdx++;
-			if (!(idx in runtime.states)) {
-				runtime.states[idx] = typeof init === "function" ? init() : init;
+			if (!(idx in inst.states)) {
+				inst.states[idx] = typeof init === "function" ? init() : init;
 			}
 			const setter = (val) => {
-				const next = typeof val === "function" ? val(runtime.states[idx]) : val;
-				if (!Object.is(next, runtime.states[idx])) {
-					runtime.states[idx] = next;
+				const next = typeof val === "function" ? val(inst.states[idx]) : val;
+				if (!Object.is(next, inst.states[idx])) {
+					inst.states[idx] = next;
 					if (!runtime.renderScheduled) {
 						runtime.renderScheduled = true;
 						queueMicrotask(() => {
@@ -127,41 +179,44 @@ const VIRTUAL_MODULES = {
 					}
 				}
 			};
-			return [runtime.states[idx], setter];
+			return [inst.states[idx], setter];
 		}
 		export function useEffect(fn, deps) {
+			const inst = runtime.activeInst;
 			const idx = runtime.hookIdx++;
-			const prev = runtime.states[idx];
+			const prev = inst.states[idx];
 			const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps?.[i]));
 			if (changed) {
 				const slot = prev || { cleanup: null, deps };
 				slot.deps = deps;
-				runtime.states[idx] = slot;
+				inst.states[idx] = slot;
 				runtime.effects.push({ fn, slot, cleanup: slot.cleanup });
 			}
 		}
 		export function useMemo(fn, deps) {
+			const inst = runtime.activeInst;
 			const idx = runtime.hookIdx++;
-			const prev = runtime.states[idx];
+			const prev = inst.states[idx];
 			const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps?.[i]));
 			if (changed) {
 				const val = fn();
-				runtime.states[idx] = { val, deps };
+				inst.states[idx] = { val, deps };
 				return val;
 			}
 			return prev.val;
 		}
 		export function useRef(init) {
+			const inst = runtime.activeInst;
 			const idx = runtime.hookIdx++;
-			if (!(idx in runtime.states)) {
-				runtime.states[idx] = { current: init };
+			if (!(idx in inst.states)) {
+				inst.states[idx] = { current: init };
 			}
-			return runtime.states[idx];
+			return inst.states[idx];
 		}
 		export default { useState, useEffect, useMemo, useRef };
 	\`,
 	"react/jsx-runtime": \`
-		export function jsx(type, props) { return { type, props: props || {} }; }
+		export function jsx(type, props, key) { return { type, props: props || {}, key }; }
 		export const jsxs = jsx;
 		export const Fragment = "Fragment";
 	\`,
@@ -185,6 +240,7 @@ const VIRTUAL_MODULES = {
 			},
 		};
 		export const Linking = { openSettings() {} };
+		export const Share = { share: async () => ({ action: "sharedAction" }) };
 		export const StyleSheet = { create: (s) => s, absoluteFill: {} };
 		export function useWindowDimensions() { return { width: 390, height: 844 }; }
 		export const ActivityIndicator = "ActivityIndicator";
@@ -245,7 +301,69 @@ const VIRTUAL_MODULES = {
 	"@/shared/components/PremiumModal": "export default 'PremiumModal';",
 	"@/styles/home.styles": "export const styles = new Proxy({}, { get: () => ({}) });",
 	"@/styles/flower-detail.styles": "export const styles = new Proxy({}, { get: () => ({}) });",
-	"@/shared/constants/brand": "export const PALETTE = { accent: '#f2b8da', accentDeep: '#d48cb8' }; export const TYPE = { serif: 'serif' };",
+	"@/shared/constants/brand": \`
+		export const PALETTE = {
+			ink: '#0a0a0c',
+			inkSoft: '#1a1916',
+			cream: '#e9e3d2',
+			creamHi: '#f1ecde',
+			creamLo: '#ddd5c0',
+			paper: '#ffffff',
+			paperStrong: 'rgba(255,255,255,0.9)',
+			paperBright: 'rgba(255,255,255,0.88)',
+			paperHigh: 'rgba(255,255,255,0.85)',
+			paperMid: 'rgba(255,255,255,0.75)',
+			paperSoft: 'rgba(255,255,255,0.7)',
+			paperDim: 'rgba(255,255,255,0.68)',
+			paperFaint: 'rgba(255,255,255,0.6)',
+			paperLow: 'rgba(255,255,255,0.55)',
+			paperGhost: 'rgba(255,255,255,0.5)',
+			hairline: 'rgba(255,255,255,0.25)',
+			hairlineInk: 'rgba(10,10,12,0.35)',
+			accent: '#f2b8da',
+			accentDeep: '#7e90d8',
+			accentInk: '#0a0a0c',
+		};
+		export const TYPE = { serif: 'serif' };
+		export const RADIUS = { card: 18, button: 17, pill: 999 };
+		export const EYEBROW = {
+			base: { fontSize: 11, letterSpacing: 2.4, fontWeight: '600' },
+			small: { fontSize: 10, letterSpacing: 2.8, fontWeight: '600' },
+			tiny: { fontSize: 9, letterSpacing: 2, fontWeight: '600' },
+		};
+	\`,
+	"@/constants/brand": \`
+		export const PALETTE = {
+			ink: '#0a0a0c',
+			inkSoft: '#1a1916',
+			cream: '#e9e3d2',
+			creamHi: '#f1ecde',
+			creamLo: '#ddd5c0',
+			paper: '#ffffff',
+			paperStrong: 'rgba(255,255,255,0.9)',
+			paperBright: 'rgba(255,255,255,0.88)',
+			paperHigh: 'rgba(255,255,255,0.85)',
+			paperMid: 'rgba(255,255,255,0.75)',
+			paperSoft: 'rgba(255,255,255,0.7)',
+			paperDim: 'rgba(255,255,255,0.68)',
+			paperFaint: 'rgba(255,255,255,0.6)',
+			paperLow: 'rgba(255,255,255,0.55)',
+			paperGhost: 'rgba(255,255,255,0.5)',
+			hairline: 'rgba(255,255,255,0.25)',
+			hairlineInk: 'rgba(10,10,12,0.35)',
+			accent: '#f2b8da',
+			accentDeep: '#7e90d8',
+			accentInk: '#0a0a0c',
+		};
+		export const TYPE = { serif: 'serif' };
+		export const RADIUS = { card: 18, button: 17, pill: 999 };
+		export const EYEBROW = {
+			base: { fontSize: 11, letterSpacing: 2.4, fontWeight: '600' },
+			small: { fontSize: 10, letterSpacing: 2.8, fontWeight: '600' },
+			tiny: { fontSize: 9, letterSpacing: 2, fontWeight: '600' },
+		};
+	\`,
+	"@/styles/modals.styles": "export const modalStyles = new Proxy({}, { get: () => ({}) });",
 	"@/data/defaults": \`
 		export const DEFAULT_FLOWER = {
 			common: "California Poppy",
@@ -303,6 +421,13 @@ registerHooks({
 		}
 		if (url.startsWith("file://")) {
 			const cleanPath = fileURLToPath(url.split("?")[0]);
+			if (cleanPath.endsWith(".json")) {
+				return {
+					shortCircuit: true,
+					format: "module",
+					source: "export default " + fs.readFileSync(cleanPath, "utf8") + ";",
+				};
+			}
 			if (cleanPath.endsWith(".ts") || cleanPath.endsWith(".tsx")) {
 				const src = fs.readFileSync(cleanPath, "utf8");
 				const out = ts.transpileModule(src, {
@@ -1071,7 +1196,9 @@ globalThis.fetch = async () => {
 			assert.ok(textsA.includes("Desert Marigold"));
 			assert.ok(textsA.includes("Baileya multiradiata"));
 
-			// 8B: Remote non-poppy .png -> onError swaps to .jpg -> second onError falls back to specimen placeholder
+			// 8B: Remote non-poppy .png -> .jpg -> archive photo(s) -> specimen placeholder
+			const { archivePhotoEntryForLatin } = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, "lib/dailyFlower.ts")).href)} + "?f8=archive");
+			const expectedArchive = archivePhotoEntryForLatin("Lupinus texensis", "TX");
 			globalThis.__probeRouteParams = {
 				imageUri: "https://example.com/daily/TX/2026-11-18.png",
 				source: "daily",
@@ -1093,6 +1220,19 @@ globalThis.fetch = async () => {
 			await settle();
 			img = findNodes(runtime.currentTree, (n) => n.type === "Image")[0];
 			assert.equal(img.props.source.uri, "https://example.com/daily/TX/2026-11-18.jpg");
+
+			if (expectedArchive?.imageUrl) {
+				img.props.onError();
+				await settle();
+				img = findNodes(runtime.currentTree, (n) => n.type === "Image")[0];
+				assert.equal(img.props.source.uri, expectedArchive.imageUrl);
+				if (expectedArchive.alternateImageUrl) {
+					img.props.onError();
+					await settle();
+					img = findNodes(runtime.currentTree, (n) => n.type === "Image")[0];
+					assert.equal(img.props.source.uri, expectedArchive.alternateImageUrl);
+				}
+			}
 
 			img.props.onError();
 			await settle();
@@ -1566,8 +1706,8 @@ globalThis.fetch = async () => {
 			assert.equal(globalThis.__probeStorage.get("region.override.v1"), undefined);
 
 			function getTravelModal() {
-				const modals = findNodes(runtime.currentTree, (n) => n.type === "Modal" && textContent(n).includes("Travel Mode"));
-				assert.equal(modals.length, 1, "Expected 1 Travel Mode modal");
+				const modals = findNodes(runtime.currentTree, (n) => n.type === "Modal" && textContent(n).includes("Region Atlas"));
+				assert.equal(modals.length, 1, "Expected 1 Travel Mode (Region Atlas) modal");
 				return modals[0];
 			}
 

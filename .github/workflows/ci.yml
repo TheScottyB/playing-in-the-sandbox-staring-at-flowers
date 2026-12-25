@@ -39,5 +39,11 @@ jobs:
       - name: DB smoke
         run: pnpm db:smoke
 
+      - name: Check archive manifest
+        run: node scripts/build-daily-manifest.mjs --check
+
       - name: Tests
         run: pnpm test
+
+      - name: Export web bundle
+        run: pnpm exec expo export --platform web

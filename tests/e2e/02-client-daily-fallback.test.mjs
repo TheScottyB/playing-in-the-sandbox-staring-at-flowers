@@ -48,13 +48,13 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 		);
 	});
 
-	test("T1-I3-03: app/index.tsx offline dbFlower does not reuse getDefaultFlower().imageSource for non-poppy species", () => {
-		const ast = parseTsxAst("app/index.tsx");
+	test("T1-I3-03: useDailySpecimen offline dbFlower does not reuse getDefaultFlower().imageSource for non-poppy species", () => {
+		const ast = parseTsxAst("shared/hooks/useDailySpecimen.ts");
 		const helpers = findFunctionsByName(ast, "offlineSpeciesToDailyFlower");
 		assert.equal(
 			helpers.length,
 			1,
-			"app/index.tsx must separate offlineSpeciesToDailyFlower conversion",
+			"shared/hooks/useDailySpecimen.ts must separate offlineSpeciesToDailyFlower conversion",
 		);
 		const helperText = getNodeText(ast, helpers[0]);
 		assert.match(helperText, /isCaliforniaPoppy/);
@@ -99,8 +99,8 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 		);
 	});
 
-	test("T2-I3-07: app/index.tsx preserves real dbFlower common, latin, and region fields", () => {
-		const source = readRepoFile("app/index.tsx");
+	test("T2-I3-07: useDailySpecimen preserves real dbFlower common, latin, and region fields", () => {
+		const source = readRepoFile("shared/hooks/useDailySpecimen.ts");
 		assert.match(source, /common:\s*dbFlower\.common/);
 		assert.match(source, /latin:\s*dbFlower\.latin/);
 		assert.match(source, /state:\s*dbFlower\.region/);
@@ -123,8 +123,8 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 		assert.match(source, /formatDateLabel\(\s*date\s*\?\?\s*""\s*\)/);
 	});
 
-	test("T2-I3-10: app/index.tsx detailImageUri only extracts plain http/file URI objects", () => {
-		const source = readRepoFile("app/index.tsx");
+	test("T2-I3-10: SpecimenCard detailImageUri only extracts plain http/file URI objects", () => {
+		const source = readRepoFile("shared/components/SpecimenCard.tsx");
 		assert.match(source, /"uri"\s*in/);
 		assert.match(source, /detailImageUri/);
 	});
@@ -133,38 +133,58 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 	// Item 4: Travel Mode Chips & Client 404 Cascade
 	// =========================================================================
 
-	test("T1-I4-01: app/index.tsx Travel Mode quick-select chips use MX-MEX, RU-MOW, CN-BJ", () => {
-		const source = readRepoFile("app/index.tsx");
+	test("T1-I4-01: RegionAtlasModal uses lib/regionAtlas.ts backed by valid species.json codes including MX-MEX, RU-MOW, CN-BJ", async () => {
+		const atlasModalSrc = readRepoFile(
+			"shared/components/RegionAtlasModal.tsx",
+		);
+		const devDiagSrc = readRepoFile(
+			"shared/components/DevDiagnosticsModal.tsx",
+		);
 		const speciesJson = readRepoJson("lib/data/species.json");
-		for (const code of ["MX-MEX", "RU-MOW", "CN-BJ"]) {
-			assert.ok(code in speciesJson, `${code} must exist in species.json`);
-			assert.ok(
-				source.includes(`"${code}"`),
-				`app/index.tsx quick-select chip must use "${code}"`,
-			);
+		assert.match(atlasModalSrc, /from\s+"@\/lib\/regionAtlas"/);
+		assert.match(atlasModalSrc, /getAtlasGroups/);
+		assert.match(atlasModalSrc, /searchAtlasRegions/);
+
+		const ctx = createE2EContext();
+		try {
+			const atlas = await ctx.importFresh("lib/regionAtlas.ts");
+			const regions = atlas.getAllAtlasRegions();
+			assert.ok(regions.length >= Object.keys(speciesJson).length);
+			const codes = new Set(regions.map((r) => r.code));
+			for (const code of ["MX-MEX", "RU-MOW", "CN-BJ"]) {
+				assert.ok(code in speciesJson, `${code} must exist in species.json`);
+				assert.ok(codes.has(code), `lib/regionAtlas.ts must include "${code}"`);
+				assert.ok(
+					devDiagSrc.includes(`"${code}"`),
+					`DevDiagnosticsModal.tsx quick override chip must use "${code}"`,
+				);
+			}
+		} finally {
+			ctx.cleanup();
 		}
 		assert.equal(
-			/code:\s*"(MX|RU|CN)"/.test(source),
+			/code:\s*"(MX|RU|CN)"/.test(atlasModalSrc + devDiagSrc),
 			false,
-			'app/index.tsx must not use bare "MX", "RU", or "CN" chip codes',
+			'Region controls must not use bare "MX", "RU", or "CN" codes',
 		);
 	});
 
-	test("T1-I4-02: app/index.tsx cascades 404 on non-default region to 'default' CDN before offline/unpublished", () => {
-		const source = readRepoFile("app/index.tsx");
+	test("T1-I4-02: useDailySpecimen cascades 404 on non-default region to 'default' CDN before offline/unpublished", () => {
+		const source = readRepoFile("shared/hooks/useDailySpecimen.ts");
 		const hasCascade =
-			/404[\s\S]{0,600}fetchDailyFlower\(\s*"default"/s.test(source) ||
-			/region\s*!==\s*"default"[\s\S]{0,400}fetchDailyFlower\(\s*"default"/s.test(
+			/404[\s\S]{0,600}fetchAndCache\(\s*"default"/s.test(source) ||
+			/region\s*!==\s*"default"[\s\S]{0,400}fetchAndCache\(\s*"default"/s.test(
 				source,
-			);
+			) ||
+			/404[\s\S]{0,600}fetchDailyFlower\(\s*"default"/s.test(source);
 		assert.ok(
 			hasCascade,
-			'app/index.tsx must cascade 404 on non-default region to fetchDailyFlower("default", date)',
+			'useDailySpecimen.ts must cascade 404 on non-default region to fetch "default" CDN',
 		);
 		assert.match(
 			source,
 			/404[\s\S]{0,1200}(resolveOfflineFallbackFlower|getDailyFlowerOffline)/s,
-			"app/index.tsx must fall back to offline species DB when CDN 404 cascade fails",
+			"useDailySpecimen.ts must fall back to offline species DB when CDN 404 cascade fails",
 		);
 		assert.match(source, /getDailyFlowerOffline/);
 	});
@@ -219,25 +239,56 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 		}
 	});
 
-	test("T1-I4-06: every quick-select chip code in app/index.tsx exists in lib/data/species.json", () => {
-		const source = readRepoFile("app/index.tsx");
+	test("T1-I4-06: every AtlasRegion code in lib/regionAtlas.ts and chip in DevDiagnosticsModal.tsx exists in lib/data/species.json", async () => {
+		const atlasModalSrc = readRepoFile(
+			"shared/components/RegionAtlasModal.tsx",
+		);
+		const devDiagSrc = readRepoFile(
+			"shared/components/DevDiagnosticsModal.tsx",
+		);
 		const speciesJson = readRepoJson("lib/data/species.json");
+		assert.match(atlasModalSrc, /getAtlasGroups/);
+		assert.match(atlasModalSrc, /searchAtlasRegions/);
+
+		const ctx = createE2EContext();
+		try {
+			const atlas = await ctx.importFresh("lib/regionAtlas.ts");
+			const regions = atlas.getAllAtlasRegions();
+			assert.equal(
+				regions.length,
+				Object.keys(speciesJson).length,
+				"lib/regionAtlas.ts must cover every key in lib/data/species.json",
+			);
+			for (const region of regions) {
+				assert.ok(
+					region.code in speciesJson,
+					`AtlasRegion code "${region.code}" must be a valid key in lib/data/species.json`,
+				);
+			}
+		} finally {
+			ctx.cleanup();
+		}
+
 		const chipMatches = [
-			...source.matchAll(/\{\s*code:\s*"([^"]+)"\s*,\s*label:/g),
+			...devDiagSrc.matchAll(/\{\s*code:\s*"([^"]+)"\s*,\s*label:/g),
 		];
-		assert.ok(chipMatches.length >= 5, "Should find quick-select chips");
+		assert.ok(
+			chipMatches.length >= 5,
+			"Should find DevDiagnosticsModal quick chips",
+		);
 		for (const m of chipMatches) {
 			const code = m[1];
 			assert.ok(
-				code in speciesJson,
-				`Chip code "${code}" must be a valid key in lib/data/species.json`,
+				code === "default" || code in speciesJson,
+				`Chip code "${code}" must be "default" or a valid key in lib/data/species.json`,
 			);
 		}
 	});
 
-	test("T2-I4-07: app/index.tsx guards against infinite 'default' -> 'default' 404 recursion", () => {
-		const source = readRepoFile("app/index.tsx");
-		const callsDefault = /fetchDailyFlower\(\s*"default"/.test(source);
+	test("T2-I4-07: useDailySpecimen guards against infinite 'default' -> 'default' 404 recursion", () => {
+		const source = readRepoFile("shared/hooks/useDailySpecimen.ts");
+		const callsDefault =
+			/fetchAndCache\(\s*"default"|fetchDailyFlower\(\s*"default"/.test(source);
 		assert.ok(callsDefault, 'Must cascade to "default"');
 		assert.match(
 			source,
@@ -431,16 +482,16 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 		}
 	});
 
-	test("T1-I5-05: app/index.tsx <Image> attaches an onError fallback handler", () => {
-		const ast = parseTsxAst("app/index.tsx");
+	test("T1-I5-05: SpecimenCard <Image> attaches an onError fallback handler", () => {
+		const ast = parseTsxAst("shared/components/SpecimenCard.tsx");
 		const images = findJsxElements(ast, "Image");
-		assert.ok(images.length >= 1, "app/index.tsx should render <Image>");
+		assert.ok(images.length >= 1, "SpecimenCard.tsx should render <Image>");
 		const hasOnError = images.some((el) =>
 			getNodeText(ast, el).includes("onError"),
 		);
 		assert.ok(
 			hasOnError,
-			"app/index.tsx <Image> must include onError handler for day 7-8 PNG/JPG fallback",
+			"SpecimenCard.tsx <Image> must include onError handler for day 7-8 PNG/JPG fallback",
 		);
 	});
 
@@ -707,10 +758,14 @@ describe("02 — Client Daily Flower, Region Fallback & Detail Display (Items 3,
 			const daily = await ctx.importFresh("lib/dailyFlower.ts");
 			const db = await ctx.importFresh("lib/speciesDb.ts");
 
-			// Verify UI contract matches Travel Mode chip codes and cascade
-			const indexSrc = readRepoFile("app/index.tsx");
+			// Verify UI contract matches RegionAtlasModal/regionAtlas codes and cascade
+			const atlasModalSrc = readRepoFile(
+				"shared/components/RegionAtlasModal.tsx",
+			);
 			const detailSrc = readRepoFile("app/flower-detail.tsx");
-			assert.ok(indexSrc.includes('"CN-BJ"'));
+			const atlas = await ctx.importFresh("lib/regionAtlas.ts");
+			assert.match(atlasModalSrc, /getAtlasGroups/);
+			assert.ok(atlas.getAllAtlasRegions().some((r) => r.code === "CN-BJ"));
 			assert.equal(detailSrc.includes("midday.png"), false);
 
 			// Runtime simulation: override to CN-BJ, CDN 404 on CN-BJ & default -> offline DB

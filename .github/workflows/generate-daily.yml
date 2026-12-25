@@ -22,6 +22,11 @@ on:
         required: false
         default: true
         type: boolean
+      max_images:
+        description: 'Maximum images to generate in this run (circuit breaker; default 51)'
+        required: false
+        default: '51'
+        type: string
       dry_run:
         description: 'Skip Gemini API calls, write placeholder files'
         required: false
@@ -64,6 +69,7 @@ jobs:
           INPUT_STATES: ${{ inputs.states }}
           INPUT_MISSING_ONLY: ${{ inputs.missing_only }}
           INPUT_US_ONLY: ${{ github.event_name == 'schedule' && 'true' || inputs.us_only }}
+          INPUT_MAX_IMAGES: ${{ inputs.max_images }}
         run: |
           ARGS=()
           if [ -n "$INPUT_DATE" ]; then
@@ -77,6 +83,9 @@ jobs:
           fi
           if [ "$INPUT_US_ONLY" != "false" ]; then
             ARGS+=(--us-only)
+          fi
+          if [ -n "$INPUT_MAX_IMAGES" ]; then
+            ARGS+=(--max-images "$INPUT_MAX_IMAGES")
           fi
           set -o pipefail
           GEN_STATUS=0

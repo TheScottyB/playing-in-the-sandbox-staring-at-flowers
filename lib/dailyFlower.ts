@@ -10,11 +10,105 @@ import { type ImageSourcePropType, Platform } from "react-native";
 import { DEFAULT_FLOWER, pickVariant, type TimeOfDay } from "@/data/defaults";
 import bundledArchive from "./data/dailyArchive";
 
+const DEFAULT_CDN_BASE_URL =
+	"https://thescottyb.github.io/playing-in-the-sandbox-staring-at-flowers/daily";
+
+function resolveCdnBaseUrl(): string {
+	const raw =
+		typeof process !== "undefined"
+			? process.env?.EXPO_PUBLIC_CDN_BASE_URL
+			: undefined;
+	const trimmed = typeof raw === "string" ? raw.trim().replace(/\/+$/, "") : "";
+	return trimmed || DEFAULT_CDN_BASE_URL;
+}
+
+export const CDN_BASE_URL = resolveCdnBaseUrl();
+
 const PAGES_BASE_URL = __DEV__
 	? `http://${Platform.OS === "android" ? "10.0.2.2" : "localhost"}:8765/daily`
-	: "https://thescottyb.github.io/playing-in-the-sandbox-staring-at-flowers/daily";
+	: CDN_BASE_URL;
 
 const CACHE_KEY = "dailyFlower.lastSuccess.v1";
+export const DAILY_CACHE_KEY_V2 = "dailyFlower.lru.v2";
+export const DAILY_CACHE_MAX_ENTRIES = 14;
+
+interface DailyCacheLruEntry {
+	key: string;
+	region: string;
+	date: string;
+	flower: DailyFlower;
+	savedAt: string;
+}
+
+function lruCacheKey(region: string, date: string): string {
+	return `${region}::${date}`;
+}
+
+function normalizeCachedFlowerUri(parsed: DailyFlower): DailyFlower {
+	if (
+		parsed.imageSource != null &&
+		typeof parsed.imageSource === "object" &&
+		"uri" in parsed.imageSource &&
+		typeof parsed.imageSource.uri === "string" &&
+		parsed.state &&
+		parsed.date
+	) {
+		const normalizedUri = imageUrlFor(parsed.state, parsed.date);
+		if (
+			/\.png(\?.*)?$/i.test(parsed.imageSource.uri) &&
+			normalizedUri.endsWith(".jpg")
+		) {
+			const rewrittenUri =
+				alternateImageUrlFor(parsed.imageSource.uri) ?? normalizedUri;
+			return {
+				...parsed,
+				imageSource: { ...parsed.imageSource, uri: rewrittenUri },
+			};
+		}
+	}
+	return parsed;
+}
+
+async function readLruEntries(): Promise<DailyCacheLruEntry[]> {
+	try {
+		const raw = await AsyncStorage.getItem(DAILY_CACHE_KEY_V2);
+		if (!raw) return [];
+		const parsed = JSON.parse(raw) as unknown;
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter(
+			(entry): entry is DailyCacheLruEntry =>
+				typeof entry === "object" &&
+				entry !== null &&
+				typeof (entry as DailyCacheLruEntry).key === "string" &&
+				typeof (entry as DailyCacheLruEntry).region === "string" &&
+				typeof (entry as DailyCacheLruEntry).date === "string" &&
+				typeof (entry as DailyCacheLruEntry).flower === "object" &&
+				(entry as DailyCacheLruEntry).flower !== null,
+		);
+	} catch (e) {
+		console.warn("Failed to read daily flower LRU cache:", e);
+		return [];
+	}
+}
+
+async function writeLruEntries(entries: DailyCacheLruEntry[]): Promise<void> {
+	const trimmed =
+		entries.length > DAILY_CACHE_MAX_ENTRIES
+			? entries.slice(entries.length - DAILY_CACHE_MAX_ENTRIES)
+			: entries;
+	await AsyncStorage.setItem(DAILY_CACHE_KEY_V2, JSON.stringify(trimmed));
+}
+
+async function readLegacyCachedFlower(): Promise<DailyFlower | null> {
+	try {
+		const raw = await AsyncStorage.getItem(CACHE_KEY);
+		if (!raw) return null;
+		return JSON.parse(raw) as DailyFlower;
+	} catch (e) {
+		console.warn("Failed to read cached flower:", e);
+		return null;
+	}
+}
 
 export interface DailyFlower {
 	/** Accepts both `{ uri }` and `require(...)` when a photo is available;
@@ -149,10 +243,98 @@ export async function fetchDailyFlower(
 		date,
 	};
 	// Best-effort cache for offline fallback — storage failures must not break the success path.
-	AsyncStorage.setItem(CACHE_KEY, JSON.stringify(flower)).catch((e) => {
+	saveCachedDailyFlower(state, date, flower).catch((e) => {
 		console.warn("Failed to cache flower for offline use:", e);
 	});
 	return flower;
+}
+
+let lruWriteChain: Promise<void> = Promise.resolve();
+
+/**
+ * Persists a daily flower in the 14-entry per-(region, date) LRU cache and
+ * mirrors it to the legacy single-slot key for backward compatibility.
+ */
+export async function saveCachedDailyFlower(
+	region: string,
+	date: string,
+	flower: DailyFlower,
+): Promise<void> {
+	// Write legacy key immediately (before any await) so callers reading
+	// getCachedFlower() right after fetchDailyFlower() never observe a gap.
+	const legacyWrite = AsyncStorage.setItem(CACHE_KEY, JSON.stringify(flower));
+	const nextLruWrite = lruWriteChain
+		.catch(() => {})
+		.then(async () => {
+			const key = lruCacheKey(region, date);
+			const entries = await readLruEntries();
+			const next = entries.filter((entry) => entry.key !== key);
+			next.push({
+				key,
+				region,
+				date,
+				flower,
+				savedAt: new Date().toISOString(),
+			});
+			await writeLruEntries(next);
+		});
+	lruWriteChain = nextLruWrite;
+	await Promise.all([legacyWrite, nextLruWrite]);
+}
+
+/**
+ * Reads a cached daily flower for an exact (region, date) pair from the
+ * 14-entry LRU cache, promoting hits to most-recently-used. Falls back to
+ * (and migrates) the legacy v1.3.0 single-slot cache if it matches.
+ */
+export async function getCachedDailyFlower(
+	region: string,
+	date: string,
+): Promise<DailyFlower | null> {
+	const key = lruCacheKey(region, date);
+	const entries = await readLruEntries();
+	const idx = entries.findIndex((entry) => entry.key === key);
+	if (idx !== -1) {
+		const hit = entries[idx];
+		if (idx !== entries.length - 1) {
+			lruWriteChain = lruWriteChain
+				.catch(() => {})
+				.then(async () => {
+					const latest = await readLruEntries();
+					const latestIdx = latest.findIndex((entry) => entry.key === key);
+					if (latestIdx !== -1 && latestIdx !== latest.length - 1) {
+						const [promoted] = latest.splice(latestIdx, 1);
+						latest.push(promoted);
+						await writeLruEntries(latest);
+					}
+				})
+				.catch((e) => {
+					console.warn("Failed to promote LRU cache entry:", e);
+				});
+		}
+		return normalizeCachedFlowerUri(hit.flower);
+	}
+
+	const legacy = await readLegacyCachedFlower();
+	if (legacy && legacy.state === region && legacy.date === date) {
+		saveCachedDailyFlower(region, date, legacy).catch((e) => {
+			console.warn("Failed to migrate legacy cached flower:", e);
+		});
+		return normalizeCachedFlowerUri(legacy);
+	}
+	return null;
+}
+
+function sameCachedFlower(a: DailyFlower, b: DailyFlower): boolean {
+	const uriA =
+		a.imageSource && typeof a.imageSource === "object" && "uri" in a.imageSource
+			? a.imageSource.uri
+			: null;
+	const uriB =
+		b.imageSource && typeof b.imageSource === "object" && "uri" in b.imageSource
+			? b.imageSource.uri
+			: null;
+	return a.state === b.state && a.date === b.date && uriA === uriB;
 }
 
 /**
@@ -162,39 +344,35 @@ export async function fetchDailyFlower(
 export async function getCachedFlower(
 	expectedRegion?: string,
 ): Promise<DailyFlower | null> {
-	try {
-		const raw = await AsyncStorage.getItem(CACHE_KEY);
-		if (!raw) return null;
-		const parsed = JSON.parse(raw) as DailyFlower;
-		if (expectedRegion !== undefined && parsed.state !== expectedRegion) {
-			return null;
+	const [entries, legacy] = await Promise.all([
+		readLruEntries(),
+		readLegacyCachedFlower(),
+	]);
+
+	let lruMatch: DailyFlower | null = null;
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if (expectedRegion !== undefined && entry.region !== expectedRegion) {
+			continue;
 		}
-		if (
-			parsed.imageSource != null &&
-			typeof parsed.imageSource === "object" &&
-			"uri" in parsed.imageSource &&
-			typeof parsed.imageSource.uri === "string" &&
-			parsed.state &&
-			parsed.date
-		) {
-			const normalizedUri = imageUrlFor(parsed.state, parsed.date);
-			if (
-				/\.png(\?.*)?$/i.test(parsed.imageSource.uri) &&
-				normalizedUri.endsWith(".jpg")
-			) {
-				const rewrittenUri =
-					alternateImageUrlFor(parsed.imageSource.uri) ?? normalizedUri;
-				return {
-					...parsed,
-					imageSource: { ...parsed.imageSource, uri: rewrittenUri },
-				};
-			}
-		}
-		return parsed;
-	} catch (e) {
-		console.warn("Failed to read cached flower:", e);
-		return null;
+		lruMatch = entry.flower;
+		break;
 	}
+
+	const legacyMatchesRegion =
+		legacy !== null &&
+		(expectedRegion === undefined || legacy.state === expectedRegion);
+
+	if (
+		legacyMatchesRegion &&
+		(!lruMatch || !sameCachedFlower(legacy, lruMatch))
+	) {
+		return normalizeCachedFlowerUri(legacy);
+	}
+	if (lruMatch) {
+		return normalizeCachedFlowerUri(lruMatch);
+	}
+	return null;
 }
 
 /**
@@ -333,18 +511,61 @@ export async function fetchArchiveFlower(
 	}
 }
 
-/** Photo URL of the most recent archived image of a species, if any. */
-export function archivePhotoForLatin(latin: string): string | null {
+export interface ArchivePhotoEntry {
+	imageUrl: string;
+	alternateImageUrl?: string;
+	date: string;
+	region: string;
+}
+
+/**
+ * Rich metadata for the best archived photograph matching `latin` (exact
+ * case-insensitive match). Prefers `preferredRegion` when available (newest
+ * date within that region), otherwise picks the newest date globally.
+ */
+export function archivePhotoEntryForLatin(
+	latin: string,
+	preferredRegion?: string,
+): ArchivePhotoEntry | null {
 	const want = latin.trim().toLowerCase();
 	if (!want) return null;
-	let best: { region: string; entry: ArchiveEntry } | null = null;
-	for (const [region, entries] of Object.entries(archiveManifest.regions)) {
-		for (const entry of entries) {
-			if (entry[2].trim().toLowerCase() !== want) continue;
-			if (!best || entry[0] > best.entry[0]) best = { region, entry };
+
+	const findBestInRegions = (
+		regionNames: string[],
+	): { region: string; entry: ArchiveEntry } | null => {
+		let best: { region: string; entry: ArchiveEntry } | null = null;
+		for (const region of regionNames) {
+			const entries = archiveManifest.regions[region];
+			if (!entries) continue;
+			for (const entry of entries) {
+				if (entry[2].trim().toLowerCase() !== want) continue;
+				if (!best || entry[0] > best.entry[0]) best = { region, entry };
+			}
 		}
-	}
-	return best
-		? `${PAGES_BASE_URL}/${best.region}/${best.entry[0]}.${best.entry[1]}`
-		: null;
+		return best;
+	};
+
+	const preferred = preferredRegion?.trim();
+	const best =
+		(preferred && Object.hasOwn(archiveManifest.regions, preferred)
+			? findBestInRegions([preferred])
+			: null) ?? findBestInRegions(Object.keys(archiveManifest.regions));
+
+	if (!best) return null;
+	const imageUrl = `${PAGES_BASE_URL}/${best.region}/${best.entry[0]}.${best.entry[1]}`;
+	const alternate = alternateImageUrlFor(imageUrl);
+	return {
+		imageUrl,
+		...(alternate ? { alternateImageUrl: alternate } : {}),
+		date: best.entry[0],
+		region: best.region,
+	};
+}
+
+/** Photo URL of the most recent archived image of a species, if any. */
+export function archivePhotoForLatin(
+	latin: string,
+	preferredRegion?: string,
+): string | null {
+	return archivePhotoEntryForLatin(latin, preferredRegion)?.imageUrl ?? null;
 }

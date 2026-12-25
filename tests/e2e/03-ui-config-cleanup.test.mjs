@@ -91,9 +91,9 @@ describe("03 — UI, Config, Dependencies & Docs Cleanup (Items 6, 8, 9)", () =>
 		assert.equal(res.status, 0, res.stderr || res.stdout);
 	});
 
-	test("T2-I6-09: app/index.tsx imports FlipCard from @/components/ModernFlipCard", () => {
-		const indexSrc = readRepoFile("app/index.tsx");
-		assert.match(indexSrc, /@\/components\/ModernFlipCard/);
+	test("T2-I6-09: SpecimenCard imports FlipCard from @/components/ModernFlipCard", () => {
+		const cardSrc = readRepoFile("shared/components/SpecimenCard.tsx");
+		assert.match(cardSrc, /@\/components\/ModernFlipCard/);
 	});
 
 	test("T2-I6-10: ModernFlipCard.tsx has zero unused react-native-flip-card props or imports", () => {
@@ -393,11 +393,11 @@ describe("03 — UI, Config, Dependencies & Docs Cleanup (Items 6, 8, 9)", () =>
 		assert.match(modalSrc, /LIFETIME/);
 	});
 
-	test("T3-03-03: app/index.tsx ModernFlipCard replacement compiles cleanly alongside removed flip-card", () => {
+	test("T3-03-03: SpecimenCard ModernFlipCard replacement compiles cleanly alongside removed flip-card", () => {
 		assert.equal(repoExists("shared/types/react-native-flip-card.d.ts"), false);
-		const indexSrc = readRepoFile("app/index.tsx");
+		const cardWrapperSrc = readRepoFile("shared/components/SpecimenCard.tsx");
 		const cardSrc = readRepoFile("shared/components/ModernFlipCard.tsx");
-		assert.match(indexSrc, /<FlipCard/);
+		assert.match(cardWrapperSrc, /<FlipCard/);
 		assert.match(cardSrc, /export default function/);
 	});
 
