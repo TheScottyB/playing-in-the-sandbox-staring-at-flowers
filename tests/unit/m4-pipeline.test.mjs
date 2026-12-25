@@ -425,7 +425,7 @@ describe("generate-daily.mjs", () => {
 		}
 	});
 
-	it("writes imageExt: png in sidecar JSON during run() dry-run", async () => {
+	it("writes imageExt: jpg in sidecar JSON during run() dry-run", async () => {
 		const { run } = await import("../../scripts/generate-daily.mjs");
 		const tempDocs = fs.mkdtempSync(path.join(os.tmpdir(), "daily-dryrun-"));
 		try {
@@ -446,7 +446,7 @@ describe("generate-daily.mjs", () => {
 						"utf8",
 					),
 				);
-				assert.equal(sidecar.imageExt, "png");
+				assert.equal(sidecar.imageExt, "jpg");
 				assert.match(sidecar.blurb, /blooming in April\.$/);
 			}
 		} finally {

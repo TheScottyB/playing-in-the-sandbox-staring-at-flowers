@@ -1,14 +1,14 @@
 /**
  * Raises every CocoaPods target's IPHONEOS_DEPLOYMENT_TARGET to at least
- * MIN_TARGET. Current Xcode on EAS ("latest" image) rejects pods that still
- * declare 12.x/13.x (RevenueCat, PurchasesHybridCommon, ReachabilitySwift,
- * RNCAsyncStorage resources) with "supported range is 15.0 to ...".
+ * MIN_TARGET (16.4, matching ios/Podfile). Current Xcode rejects pods that
+ * still declare 12.x/13.x (RevenueCat, PurchasesHybridCommon,
+ * ReachabilitySwift, RNCAsyncStorage resources) below the supported range.
  */
 const { withDangerousMod } = require("expo/config-plugins");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const MIN_TARGET = "15.1";
+const MIN_TARGET = "16.4";
 const MARKER = "# withPodsDeploymentTarget";
 
 function patchPodfile(src) {

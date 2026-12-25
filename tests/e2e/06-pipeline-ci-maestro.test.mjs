@@ -151,7 +151,7 @@ describe("06 — Pipeline, CI/EAS, ASC Scripts & Maestro E2E (Items 18, 19, 20, 
 		assert.equal(res.inspectResult.hasCN, true);
 	});
 
-	test("T1-I18-02: generate-daily.mjs writes sidecar JSON with common, latin, blurb, generatedAt, and imageExt: 'png'", async () => {
+	test("T1-I18-02: generate-daily.mjs writes sidecar JSON with common, latin, blurb, generatedAt, and imageExt: 'jpg'", async () => {
 		const b64 = await createPngBase64();
 		const res = runScriptInSandbox("scripts/generate-daily.mjs", {
 			copyFiles: ["lib/data/species.json"],
@@ -180,8 +180,8 @@ describe("06 — Pipeline, CI/EAS, ASC Scripts & Maestro E2E (Items 18, 19, 20, 
 		assert.equal(typeof res.inspectResult.generatedAt, "string");
 		assert.equal(
 			res.inspectResult.imageExt,
-			"png",
-			'Sidecar JSON must include imageExt: "png"',
+			"jpg",
+			'Sidecar JSON must include imageExt: "jpg" (v2.0.0 JPEG-direct)',
 		);
 	});
 
@@ -1009,7 +1009,7 @@ describe("06 — Pipeline, CI/EAS, ASC Scripts & Maestro E2E (Items 18, 19, 20, 
 			const f0 = await daily.fetchDailyFlower("CA", d0);
 			const f7 = await daily.fetchDailyFlower("CA", d7);
 			const f9 = await daily.fetchDailyFlower("CA", d9);
-			assert.ok(f0.imageSource.uri.endsWith(`${d0}.png`));
+			assert.ok(f0.imageSource.uri.endsWith(`${d0}.jpg`));
 			assert.ok(f7.imageSource.uri.endsWith(`${d7}.jpg`));
 			assert.ok(f9.imageSource.uri.endsWith(`${d9}.jpg`));
 		} finally {
@@ -1086,13 +1086,13 @@ describe("06 — Pipeline, CI/EAS, ASC Scripts & Maestro E2E (Items 18, 19, 20, 
 			inspect: (projectRoot) => ({
 				regionsOk: ["default", "CA", "MX-MEX", "RU-MOW", "CN-BJ"].every(
 					(r) =>
-						existsSync(join(projectRoot, `docs/daily/${r}/${target}.png`)) &&
+						existsSync(join(projectRoot, `docs/daily/${r}/${target}.jpg`)) &&
 						JSON.parse(
 							readFileSync(
 								join(projectRoot, `docs/daily/${r}/${target}.json`),
 								"utf8",
 							),
-						).imageExt === "png",
+						).imageExt === "jpg",
 				),
 				d7Overlap:
 					existsSync(join(projectRoot, `docs/daily/CA/${d7}.png`)) &&

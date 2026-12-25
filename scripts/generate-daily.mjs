@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Generates one flower image + sidecar JSON per region bucket for a target date
- * and writes them to docs/daily/{region}/{YYYY-MM-DD}.{png,json}.
+ * and writes them to docs/daily/{region}/{YYYY-MM-DD}.{jpg,json} (JPEG-direct, 85% quality).
  *
  * Usage:
- *   GEMINI_API_KEY=... node scripts/generate-daily.mjs [--date YYYY-MM-DD] [--states AL,TX] [--missing-only] [--us-only] [--warehouse-dir /path]
+ *   GEMINI_API_KEY=... node scripts/generate-daily.mjs [--date YYYY-MM-DD] [--states AL,TX] [--missing-only] [--us-only] [--max-images N] [--warehouse-dir /path]
  *
  * Flags:
  *   --date YYYY-MM-DD     Target date (default: today UTC).
@@ -12,11 +12,13 @@
  *   --missing-only        Skip regions that already have both files for the target date.
  *                         Lets backfill runs avoid re-paying for completed regions.
  *   --us-only             Limit generation to US states + DC (default: all 112 regions).
+ *   --max-images N        Circuit breaker: cap new images generated per run (overrides MAX_IMAGES env).
  *   --warehouse-dir PATH  Optional directory to back up retired PNGs (overrides DAILY_WAREHOUSE_DIR).
  *
  * Environment:
  *   GEMINI_API_KEY        Required unless DRY_RUN=1. Google AI Studio key with
  *                         Gemini image generation access (gemini-3.1-flash-image / gemini-3.1-flash-lite-image).
+ *   MAX_IMAGES            Optional integer circuit breaker capping new images generated per run.
  *   DRY_RUN               Set to "1" to skip actual API calls (writes placeholder files).
  *   DAILY_WAREHOUSE_DIR   Optional directory for backing up retired PNGs on day 9+.
  *
@@ -45,13 +47,19 @@ import { Jimp, JimpMime } from "jimp";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const DOCS_DIR = join(ROOT, "docs", "daily");
-const IMG_EXT = "png"; // Daily images are generated as high-res PNGs
+const IMG_EXT = "jpg"; // v2.0.0: JPEG-direct (85% quality, no rolling PNG buffer)
+export const JPEG_QUALITY = 85;
 const SPECIES_PATH = join(ROOT, "lib", "data", "species.json");
 
 export const GEMINI_MODELS = [
 	"gemini-3.1-flash-image",
 	"gemini-3.1-flash-lite-image",
 ];
+export const MODEL_COSTS_USD = {
+	"gemini-3.1-flash-image": 0.067,
+	"gemini-3.1-flash-lite-image": 0.034,
+};
+export const DEFAULT_MAX_IMAGES = 112;
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
 // Generation scope & performance configuration
@@ -149,13 +157,45 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
 				.filter(Boolean)
 		: null;
 
+	const rawMaxImages = argVal("--max-images");
 	return {
 		targetDate: argVal("--date") ?? todayIso(),
 		targetStates: targetStates && targetStates.length > 0 ? targetStates : null,
 		missingOnly: argFlag("--missing-only"),
 		usOnly: argFlag("--us-only"),
+		maxImages: rawMaxImages,
 		warehouseDir: argVal("--warehouse-dir"),
 	};
+}
+
+export function estimateImageCost(modelName) {
+	return MODEL_COSTS_USD[modelName] ?? 0.067;
+}
+
+export function isBillingOrAuthError(err) {
+	return /billing\/auth error/i.test(String(err?.message ?? err ?? ""));
+}
+
+export function isQuotaExhaustedError(err) {
+	return /Quota Exhausted|RESOURCE_EXHAUSTED/i.test(
+		String(err?.message ?? err ?? ""),
+	);
+}
+
+export async function encodeJpegDirect(rawBuffer, quality = JPEG_QUALITY) {
+	const image = await Jimp.read(rawBuffer);
+	return image.getBuffer(JimpMime.jpeg, { quality });
+}
+
+function parseMaxImages(value) {
+	if (value === undefined || value === null || String(value).trim() === "") {
+		return null;
+	}
+	const n = Number(String(value).trim());
+	if (!Number.isInteger(n) || n < 0) {
+		return Number.NaN;
+	}
+	return n;
 }
 
 export function todayIso(now = new Date()) {
@@ -479,23 +519,34 @@ export async function run(options = {}) {
 		parsed.warehouseDir ??
 		process.env.DAILY_WAREHOUSE_DIR ??
 		"";
+	const rawMaxImages =
+		options.maxImages ?? parsed.maxImages ?? process.env.MAX_IMAGES ?? null;
+	const maxImages = parseMaxImages(rawMaxImages);
 	const docsDir = options.docsDir ?? DOCS_DIR;
 	const speciesPath = options.speciesPath ?? SPECIES_PATH;
 	const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY;
 	const dryRun = options.dryRun ?? process.env.DRY_RUN === "1";
+
+	if (Number.isNaN(maxImages)) {
+		console.error(
+			`Invalid maxImages "${rawMaxImages}" (expected non-negative integer)`,
+		);
+		process.exitCode = 1;
+		return { ok: 0, skip: 0, fail: 0, failedStates: [], aborted: false };
+	}
 
 	if (!isValidIsoDate(targetDate)) {
 		console.error(
 			`Invalid targetDate "${targetDate}" (expected valid YYYY-MM-DD calendar date)`,
 		);
 		process.exitCode = 1;
-		return { ok: 0, skip: 0, fail: 0, failedStates: [] };
+		return { ok: 0, skip: 0, fail: 0, failedStates: [], aborted: false };
 	}
 
 	if (!apiKey && !dryRun) {
 		console.error("GEMINI_API_KEY is required (or set DRY_RUN=1)");
 		process.exitCode = 1;
-		return { ok: 0, skip: 0, fail: 0, failedStates: [] };
+		return { ok: 0, skip: 0, fail: 0, failedStates: [], aborted: false };
 	}
 
 	const allSpecies = JSON.parse(readFileSync(speciesPath, "utf8"));
@@ -504,17 +555,25 @@ export async function run(options = {}) {
 
 	console.log(
 		`Generating ${states.length} flowers for ${targetDate}` +
-			`${dryRun ? " [DRY RUN]" : ""}${missingOnly ? " [MISSING ONLY]" : ""}`,
+			`${dryRun ? " [DRY RUN]" : ""}${missingOnly ? " [MISSING ONLY]" : ""}` +
+			`${maxImages !== null ? ` [MAX_IMAGES=${maxImages}]` : ""}`,
 	);
 
 	let ok = 0;
 	let skip = 0;
 	let fail = 0;
+	let generationBudgetUsed = 0;
+	let abortReason = null;
+	let totalCost = 0;
+	const modelCounts = {};
 	const failedStates = [];
 
 	let index = 0;
 	async function worker() {
 		while (index < states.length) {
+			if (abortReason) {
+				return;
+			}
 			const taskIdx = index++;
 			const state = states[taskIdx];
 			if (!state) continue;
@@ -576,6 +635,14 @@ export async function run(options = {}) {
 				continue;
 			}
 
+			if (maxImages !== null && generationBudgetUsed >= maxImages) {
+				abortReason = `MAX_IMAGES circuit breaker reached (${maxImages})`;
+				console.warn(`  ${state}: stopping — ${abortReason}`);
+				skip++;
+				return;
+			}
+			generationBudgetUsed++;
+
 			try {
 				const picked = pickSpecies(species, state, targetDate);
 				console.log(`  ${state}: ${picked.common} (${picked.latin})`);
@@ -598,6 +665,9 @@ export async function run(options = {}) {
 				} else {
 					// Round-robin start index, falling back to other models on failure
 					for (let i = 0; i < GEMINI_MODELS.length; i++) {
+						if (abortReason) {
+							throw new Error(`Aborted: ${abortReason}`);
+						}
 						const modelName =
 							GEMINI_MODELS[(taskIdx + i) % GEMINI_MODELS.length];
 						console.log(`  ${state}: Trying model ${modelName}`);
@@ -615,7 +685,11 @@ export async function run(options = {}) {
 									maxAttempts: options.maxAttempts,
 								},
 							);
-							writeFileSync(imgPath, Buffer.from(imageData, "base64"));
+							const jpegBuffer = await encodeJpegDirect(
+								Buffer.from(imageData, "base64"),
+								JPEG_QUALITY,
+							);
+							writeFileSync(imgPath, jpegBuffer);
 							writeFileSync(
 								jsonPath,
 								JSON.stringify({
@@ -626,12 +700,23 @@ export async function run(options = {}) {
 									imageExt: IMG_EXT,
 								}),
 							);
+							modelCounts[modelName] = (modelCounts[modelName] ?? 0) + 1;
+							totalCost += estimateImageCost(modelName);
 							break; // Success!
 						} catch (err) {
 							console.log(
 								`  ${state}: Model ${modelName} failed (${err.message})`,
 							);
-							if (i === GEMINI_MODELS.length - 1) throw err; // All models failed
+							if (isBillingOrAuthError(err)) {
+								abortReason = err.message;
+								throw err;
+							}
+							if (i === GEMINI_MODELS.length - 1) {
+								if (isQuotaExhaustedError(err)) {
+									abortReason = err.message;
+								}
+								throw err; // All models failed
+							}
 						}
 					}
 				}
@@ -653,16 +738,25 @@ export async function run(options = {}) {
 
 	await archiveOldPngs({ targetDate, docsDir, warehouseDir });
 
-	const costPerImage = 0.03;
-	const totalCost = dryRun ? 0 : ok * costPerImage;
+	const costBreakdown = Object.entries(modelCounts)
+		.map(
+			([model, count]) =>
+				`${model}: ${count} × $${estimateImageCost(model).toFixed(3)}`,
+		)
+		.join(", ");
+	const finalCost = dryRun ? 0 : totalCost;
 	console.log(`\n========================================`);
 	console.log(`Daily Generation Summary (${targetDate}):`);
-	console.log(`- Generated: ${ok} images`);
+	console.log(`- Generated: ${ok} images (JPEG q=${JPEG_QUALITY})`);
 	console.log(`- Skipped:   ${skip} regions`);
 	console.log(`- Failed:    ${fail} regions`);
 	console.log(
-		`- Est. Cost: $${totalCost.toFixed(2)} USD (at $${costPerImage}/image)`,
+		`- Est. Cost: $${finalCost.toFixed(3)} USD` +
+			(costBreakdown ? ` (${costBreakdown})` : ""),
 	);
+	if (abortReason) {
+		console.log(`- Circuit Breaker: ${abortReason}`);
+	}
 	console.log(`========================================`);
 
 	if (failedStates.length) {
@@ -676,7 +770,16 @@ export async function run(options = {}) {
 		process.exitCode = 1;
 	}
 
-	return { ok, skip, fail, failedStates };
+	return {
+		ok,
+		skip,
+		fail,
+		failedStates,
+		totalCost: finalCost,
+		modelCounts,
+		aborted: abortReason !== null,
+		abortReason,
+	};
 }
 
 function updateSidecarToJpg(jsonPath) {
