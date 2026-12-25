@@ -891,17 +891,17 @@ describe("06 — Pipeline, CI/EAS, ASC Scripts & Maestro E2E (Items 18, 19, 20, 
 		assert.ok(connect.includes(`${app.scheme}://`));
 	});
 
-	test("T2-I21-06: .maestro/capture_flow.yml search assertion matches app/index.tsx Search modal header", () => {
+	test("T2-I21-06: .maestro/capture_flow.yml search assertion matches FieldIndexModal.tsx Search modal header", () => {
 		const flow = readRepoFile(".maestro/capture_flow.yml");
-		const indexSrc = readRepoFile("app/index.tsx");
+		const searchSrc = readRepoFile("shared/components/FieldIndexModal.tsx");
 		const visibleMatch = flow.match(/SEARCH[\s\S]{0,120}visible:\s*"([^"]+)"/);
 		assert.ok(
 			visibleMatch,
 			"capture_flow.yml should assert search modal title",
 		);
 		assert.ok(
-			indexSrc.includes(visibleMatch[1]),
-			`capture_flow.yml search modal assertion "${visibleMatch[1]}" must match app/index.tsx`,
+			searchSrc.includes(visibleMatch[1]),
+			`capture_flow.yml search modal assertion "${visibleMatch[1]}" must match FieldIndexModal.tsx`,
 		);
 	});
 

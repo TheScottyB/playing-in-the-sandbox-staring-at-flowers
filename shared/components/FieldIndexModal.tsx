@@ -187,6 +187,13 @@ export function FieldIndexModal({
 		onClose();
 	}
 
+	function closeForUpgrade() {
+		setSearchResults([]);
+		setSearchHint(null);
+		setActiveFilter("all");
+		onClose();
+	}
+
 	async function handleSearch(overrideQuery?: string) {
 		if (searchingRef.current) return;
 		const trimmed = (overrideQuery ?? searchQuery)
@@ -207,7 +214,7 @@ export function FieldIndexModal({
 				const currentQuota = await getSearchQuotaRemaining();
 				onQuotaChange(currentQuota);
 				if (currentQuota <= 0) {
-					resetAndClose();
+					closeForUpgrade();
 					onRequestUpgrade();
 					return;
 				}
@@ -331,7 +338,7 @@ export function FieldIndexModal({
 							<Pressable
 								style={modalStyles.accentBtn}
 								onPress={() => {
-									resetAndClose();
+									closeForUpgrade();
 									onRequestUpgrade();
 								}}
 							>
@@ -423,7 +430,7 @@ export function FieldIndexModal({
 								<Pressable
 									style={modalStyles.noticeBox}
 									onPress={() => {
-										resetAndClose();
+										closeForUpgrade();
 										onRequestUpgrade();
 									}}
 								>

@@ -297,11 +297,17 @@ export async function getCachedDailyFlower(
 	if (idx !== -1) {
 		const hit = entries[idx];
 		if (idx !== entries.length - 1) {
-			const reordered = [...entries.slice(0, idx), ...entries.slice(idx + 1)];
-			reordered.push(hit);
 			lruWriteChain = lruWriteChain
 				.catch(() => {})
-				.then(() => writeLruEntries(reordered))
+				.then(async () => {
+					const latest = await readLruEntries();
+					const latestIdx = latest.findIndex((entry) => entry.key === key);
+					if (latestIdx !== -1 && latestIdx !== latest.length - 1) {
+						const [promoted] = latest.splice(latestIdx, 1);
+						latest.push(promoted);
+						await writeLruEntries(latest);
+					}
+				})
 				.catch((e) => {
 					console.warn("Failed to promote LRU cache entry:", e);
 				});

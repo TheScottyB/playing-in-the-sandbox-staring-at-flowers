@@ -61,7 +61,7 @@
 <body>
     <div class="container">
         <h1>Privacy Policy for Specimen Sandbox</h1>
-        <p class="last-updated"><strong>Last Updated:</strong> November 26, 2026</p>
+        <p class="last-updated"><strong>Last Updated:</strong> December 24, 2026</p>
 
         <h2>Introduction</h2>
         <p>This Privacy Policy explains how Specimen Sandbox ("we", "our", or "us") handles information when you use our mobile application ("App"). We respect your privacy and are committed to protecting it through our compliance with this policy.</p>
@@ -81,7 +81,10 @@
         </ul>
 
         <h2>Local Device Storage</h2>
-        <p>The app stores limited non-personal state locally on your device using <code>AsyncStorage</code> (your resolved or Travel Mode region code, cached daily flower metadata/image reference, and daily free search quota state) and reads the bundled, read-only species catalog locally via <code>expo-sqlite</code>. This data never leaves your device and is not accessible to us or any third parties.</p>
+        <p>The app stores limited non-personal state locally on your device using <code>AsyncStorage</code> (your resolved or Travel Mode region code, cached daily flower metadata/image reference, daily free search quota state, and on Web your Herbarium records) and reads the bundled, read-only species catalog locally via <code>expo-sqlite</code>. This data never leaves your device and is not accessible to us or any third parties.</p>
+
+        <h2>Herbarium (Pressed Specimens)</h2>
+        <p>Pressed specimens, observation dates, and optional one-line field notes you save in your Herbarium are stored <strong>100% locally on your device</strong> in a dedicated on-device SQLite database (<code>herbarium.db</code> on iOS and Android, with an <code>AsyncStorage</code> fallback on Web). Herbarium records contain zero personally identifiable information (PII), never leave your device, and are deleted when you unpress a specimen, clear app storage, or uninstall the App.</p>
 
         <h2>Third-Party Services and In-App Purchases</h2>
         <p>Daily flower images and descriptions are pre-generated server-side and fetched from GitHub Pages (a static CDN). No personal or account identifiers are included in these requests beyond standard HTTPS transport.</p>
@@ -97,7 +100,7 @@
         <p>If you have any questions about this Privacy Policy, please contact us through the GitHub Issues page for this project.</p>
 
         <h2>Effective Date</h2>
-        <p>This policy is effective as of November 26, 2026.</p>
+        <p>This policy is effective as of December 24, 2026.</p>
     </div>
 </body>
 </html>
