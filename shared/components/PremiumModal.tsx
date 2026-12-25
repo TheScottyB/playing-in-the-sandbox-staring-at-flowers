@@ -18,7 +18,7 @@ import {
 	purchasePackage,
 	restorePurchases,
 } from "@/lib/purchases";
-import { PALETTE } from "@/shared/constants/brand";
+import { EYEBROW, PALETTE, RADIUS, TYPE } from "@/shared/constants/brand";
 import { IridescentOverlay } from "./IridescentOverlay";
 
 interface PremiumModalProps {
@@ -201,35 +201,44 @@ export default function PremiumModal({
 
 					<View style={styles.features}>
 						<View style={styles.featureRow}>
-							<Text style={styles.featureIcon}>⏳</Text>
+							<Text style={styles.featureIcon}>I</Text>
 							<View style={styles.featureText}>
-								<Text style={styles.featureTitle}>Full 7-Day Archive</Text>
+								<Text style={styles.featureTitle}>7-Day Archive</Text>
 								<Text style={styles.featureDesc}>
-									Go back up to a week to read past daily blooms.
+									Return to the past week of daily blooms.
 								</Text>
 							</View>
 						</View>
 
 						<View style={styles.featureRow}>
-							<Text style={styles.featureIcon}>🔍</Text>
+							<Text style={styles.featureIcon}>II</Text>
 							<View style={styles.featureText}>
 								<Text style={styles.featureTitle}>
 									Unlimited Botanical Search
 								</Text>
 								<Text style={styles.featureDesc}>
-									Unlimited 100% offline searches across our local botanical
-									species database.
+									Unlimited offline searches across the local species index.
 								</Text>
 							</View>
 						</View>
 
 						<View style={styles.featureRow}>
-							<Text style={styles.featureIcon}>✈️</Text>
+							<Text style={styles.featureIcon}>III</Text>
 							<View style={styles.featureText}>
-								<Text style={styles.featureTitle}>Premium Travel Mode</Text>
+								<Text style={styles.featureTitle}>Travel Mode Atlas</Text>
 								<Text style={styles.featureDesc}>
-									Override location to explore flowers in other states &
-									countries.
+									Explore native flora across 112 states, provinces, and
+									regions.
+								</Text>
+							</View>
+						</View>
+
+						<View style={styles.featureRow}>
+							<Text style={styles.featureIcon}>IV</Text>
+							<View style={styles.featureText}>
+								<Text style={styles.featureTitle}>Unlimited Herbarium</Text>
+								<Text style={styles.featureDesc}>
+									Press unlimited specimens with personal field notes.
 								</Text>
 							</View>
 						</View>
@@ -396,7 +405,7 @@ const styles = StyleSheet.create({
 		width: "100%",
 		maxWidth: 420,
 		backgroundColor: "#121216",
-		borderRadius: 24,
+		borderRadius: RADIUS.card + 6,
 		borderWidth: 1,
 		borderColor: "rgba(242, 184, 218, 0.15)",
 		padding: 24,
@@ -408,22 +417,20 @@ const styles = StyleSheet.create({
 		elevation: 8,
 	},
 	tag: {
-		fontSize: 10,
-		fontWeight: "bold",
+		...EYEBROW.tiny,
 		color: PALETTE.accent,
-		letterSpacing: 2,
 		marginBottom: 8,
 	},
 	title: {
-		fontSize: 22,
-		fontWeight: "900",
-		color: "#ffffff",
+		fontFamily: TYPE.serif,
+		fontSize: 24,
+		color: PALETTE.paper,
 		textAlign: "center",
 		marginBottom: 8,
 	},
 	sub: {
 		fontSize: 13,
-		color: "rgba(255, 255, 255, 0.6)",
+		color: PALETTE.paperFaint,
 		textAlign: "center",
 		lineHeight: 18,
 		paddingHorizontal: 8,
@@ -436,29 +443,33 @@ const styles = StyleSheet.create({
 	},
 	features: {
 		width: "100%",
-		gap: 12,
+		gap: 10,
 	},
 	featureRow: {
 		flexDirection: "row",
 		alignItems: "flex-start",
-		gap: 14,
+		gap: 12,
 	},
 	featureIcon: {
-		fontSize: 18,
-		marginTop: 2,
+		fontFamily: TYPE.serif,
+		fontSize: 13,
+		color: PALETTE.accent,
+		width: 24,
+		textAlign: "center",
+		marginTop: 1,
 	},
 	featureText: {
 		flex: 1,
 	},
 	featureTitle: {
 		fontSize: 13,
-		fontWeight: "bold",
-		color: "#ffffff",
+		fontWeight: "600",
+		color: PALETTE.paper,
 		marginBottom: 2,
 	},
 	featureDesc: {
 		fontSize: 11,
-		color: "rgba(255, 255, 255, 0.5)",
+		color: PALETTE.paperGhost,
 		lineHeight: 15,
 	},
 	packagesContainer: {
