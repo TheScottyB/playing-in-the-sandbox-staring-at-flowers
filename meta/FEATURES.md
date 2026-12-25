@@ -1,112 +1,97 @@
 # Specimen Sandbox: UX Features & Architecture
 
-This document describes the design, implementation, and UX flow for the core interactive features of the **Specimen Sandbox** application: **Yesterday's Flower**, **Update Location**, **Offline Botanical Search**, and **Travel Mode**.
+This document describes the design, implementation, and UX flow for the core interactive features of **Specimen Sandbox v2.0.0** (*Field Journal & Herbarium*).
 
 ---
 
-## 1. Yesterday's Flower UX
+## 1. Daily Ritual, Archive Fallback & 14-Entry LRU Cache
 
 ### User Flow
-* **Access**: The user taps the `← Yesterday` button in the navigation bar at the bottom-left of the screen.
-* **Navigation**: Shifting backward increases a day offset count (`dayOffset` state in `HomeScreen`), up to a hard limit of `-6` days ago (1 week total).
-* **Return**: Once the user is viewing a historical date, the navigation bar displays a `Today →` button at the bottom-right, allowing them to quickly return to the current day.
+* **Today's Bloom**: Opens directly to today's native flower for the user's resolved region, rendered on `SpecimenCard` (front/back flip card with `ModernFlipCard`).
+* **Yesterday's Flower**: Tapping `← Yesterday` shifts `dayOffset` backward up to `-6` days (7-day archive). Tapping `Today →` returns to the current day.
+* **Native Share**: Users can tap `Share` on the home specimen card, detail screen, or Herbarium to share the specimen's common name, Latin name, region, and botanical note via React Native's built-in `Share.share(...)` (zero extra native dependencies).
 
 ### Architectural Flow
 ```mermaid
 sequenceDiagram
     participant User as User Tap
-    participant UI as HomeScreen (React Native)
-    participant CDN as Local Mock Server / CDN
-    participant Cache as AsyncStorage
+    participant UI as HomeScreen / useDailySpecimen
+    participant CDN as CDN_BASE_URL (R2 or GH Pages)
+    participant LRU as AsyncStorage (14-entry LRU)
+    participant Arch as Archive Manifest (3,215 entries)
     participant DB as SQLite Species DB (Offline)
 
-    User->>UI: Taps "← Yesterday"
-    UI->>UI: Decrement dayOffset (dayOffset = -1)
+    User->>UI: Opens Today / Taps "← Yesterday"
     UI->>CDN: fetchDailyFlower(region, targetDate)
     alt Network Success
-        CDN-->>UI: Return flower metadata + image
-    else Network Failure / Offline
-        UI->>Cache: getCachedFlower()
-        alt Cache Hit (matching targetDate)
-            Cache-->>UI: Return cached flower
+        CDN-->>UI: Return flower metadata + JPG/PNG image
+        UI->>LRU: saveCachedDailyFlower(region, targetDate, flower)
+    else Network Failure / 404 / Offline
+        UI->>LRU: getCachedDailyFlower(region, targetDate)
+        alt Cache Hit (matching region + date)
+            LRU-->>UI: Return cached flower
         else Cache Miss
-            UI->>DB: getDailyFlowerOffline(region, targetDate)
-            DB-->>UI: Return deterministic seasonal species
+            UI->>Arch: pickArchiveEntry / archivePhotoEntryForLatin
+            alt Archived Photo Available
+                Arch-->>UI: Return real archived specimen photo
+            else No Photo
+                UI->>DB: getDailyFlowerOffline(region, targetDate)
+                DB-->>UI: Render species with BotanicalSpecimenPlate
+            end
         end
     end
 ```
 
 ### Key Considerations
-* **Offline Fallbacks**: If the user navigation goes offline, the app preserves access by querying the deterministic index in the SQLite database, ensuring a premium "always works" user experience.
+* **Per-`(region, date)` 14-Entry LRU Cache**: Stored in `AsyncStorage` (migrating the legacy single-slot cache automatically for v1.3.0 upgrades) so toggling across recent days and Travel Mode regions stays fast offline.
+* **Image Error Chain**: `SpecimenCard` and `flower-detail.tsx` retry alternate `.png`/`.jpg` extensions, then fall back to `archivePhotoEntryForLatin(latin, region)`, then render the cream/ink typographic **`BotanicalSpecimenPlate`** (with bloom-season bar) so the UI never misattributes a wrong-species California Poppy image.
+* **Deep-Link Safe Navigation**: Closing `/flower-detail` guards with `router.canGoBack() ? router.back() : router.replace("/")`.
 
 ---
 
-## 2. Update Location UX
+## 2. Personal Herbarium (New in v2.0.0)
 
 ### User Flow
-* **Access**: Available as a text link in the bottom-right of the navigation bar when viewing **Today** (and when no manual region override is active).
-* **Location Request**: Tapping it resets the resolved location cache and triggers a one-shot device GPS lookup.
-* **Permissions handling**:
-  * If the user accepts, the location is geocoded to a region code, and the daily flower for that region is loaded.
-  * If the user denies or has previously denied location permission, a system alert modal is presented detailing why location is used (privacy-first region matching) with a direct shortcut button to **Open iOS System Settings**.
+* **Press a Specimen**: From the daily card, detail view, or Field Index, users tap **Press** to save the specimen (common name, Latin name, region, observed date, image URL, and editable one-line field note) into their personal Herbarium.
+* **Herbarium Sheet (`HerbariumSheet`)**: Lists all pressed specimens newest-first, supports editing the one-line field note, sharing via native `Share.share(...)`, and unpressing.
+* **Free Tier & Limit**: Free users can press up to **10 specimens** (`FREE_HERBARIUM_LIMIT = 10`). Re-pressing or editing notes on an already-saved specimen always succeeds even at the limit; adding an 11th triggers a quiet upgrade prompt for Premium Pass (unlimited Herbarium).
 
-### Architectural Flow
-```mermaid
-graph TD
-    A[User Taps 'Update location'] --> B[Call resetRegion]
-    B --> C[Call getRegionWithStatus]
-    C --> D{Permission Granted?}
-    D -- No --> E[Display Alert Dialog with 'Open Settings' shortcut]
-    D -- Yes --> F[Retrieve Coordinates]
-    F --> G[Reverse Geocode to Coarse Region Code e.g. CA-ON, TX]
-    G --> H[Cache Region Code in AsyncStorage]
-    H --> I[Trigger Reload of today's flower for new Region]
-```
+### Architecture (`lib/herbarium.ts`)
+* **100% Local On-Device Storage**: Stored in a dedicated SQLite database (`herbarium.db`, `PRAGMA user_version = 1`), isolated from read-only `assets/species.db` (`DB_VERSION = 2`) so future seed upgrades never wipe user pressed specimens, with an automatic `AsyncStorage` fallback on Web. Zero Herbarium notes or pressed records ever leave the device.
 
 ---
 
-## 3. Offline Botanical Search UX
+## 3. Update Location UX
 
 ### User Flow
-* **Access**: The user taps the `🔍 SEARCH` button in the top-right corner of the top bar row.
-* **Search Input**: Opens a modal overlay with a text input. Users can search by common name, Latin name, region, season, or botanical traits (e.g. *"purple spring poppy"*, *"desert cactus"*, *"yellow autumn bloom"*).
-* **Query Execution**: Executes **100% offline on-device** with zero outbound network requests or client-side API keys.
-* **Results**: Shows matching species ranked by relevance score across the 396-species / 112-region catalog.
-* **Navigation**: Tapping a result opens the species details view (`/flower-detail`) displaying botanical metadata and specimen imagery.
+* **Access**: Bottom-right navigation control when viewing **Today** (and no Travel Mode override is active).
+* **Location Request**: Resets the cached region and performs a one-shot GPS lookup using coarse accuracy (`Accuracy.Lowest`).
+* **Permissions Handling**: If denied, displays a system alert explaining privacy-first regional matching with a direct shortcut to **Open Settings**, and gracefully uses the `default` bucket.
 
-### Architectural Flow
-```mermaid
-sequenceDiagram
-    participant User as Search Input
-    participant UI as Search Modal
-    participant DB as SQLite FTS5/BM25 (expo-sqlite)
-    participant Web as In-Memory Species Catalog (Web fallback)
+---
 
-    User->>UI: Enters "purple spring poppy" + Taps Search
-    alt Native (iOS / Android)
-        UI->>DB: Query FTS5 virtual table (BM25) + tokenized/prefix/vibe matching
-        DB-->>UI: Return ranked SpeciesRecord[] from 396-species DB
-    else Web / No DocumentDirectory
-        UI->>Web: In-memory tokenized/prefix/vibe scoring over species.json
-        Web-->>UI: Return ranked SpeciesRecord[]
-    end
-    UI-->>User: Render results sorted by match score
-```
+## 4. Field Index Explorer (100% Offline Search)
+
+### User Flow
+* **Access**: Opens `FieldIndexModal` from the home top bar.
+* **Search Input**: Search by common name, Latin name, region, season, or botanical traits (e.g., *"purple spring poppy"*, *"desert cactus"*, *"yellow autumn bloom"*).
+* **Seasonal & Regional Filters**: Filter chips narrow results cleanly: `All`, `In Bloom Now`, `Spring`, `Summer`, `Autumn`, `Winter`, and `My Region`.
+* **Results**: Shows bloom range (e.g., `APR – JUN`), region name, and either an archive thumbnail or a specimen-plate indicator across the **396-species / 112-region** catalog. Tapping a result opens `/flower-detail` with the exact species.
 
 ### Under-the-Hood Architecture
 * **100% Offline Search Engine (Zero Client API Key)**:
-  * **Native Path (`expo-sqlite`)**: Queries the precompiled `assets/species.db` (396 species across 112 regions) locally via **SQLite FTS5/BM25** full-text ranking paired with tokenized, prefix, and botanical trait/vibe keyword matching. No client-side Gemini API key or remote Gemini Embeddings calls exist in the mobile client.
-  * **Web Fallback**: When running on Web (`Platform.OS === "web"` or without `FileSystem.documentDirectory`), queries execute against the bundled `lib/data/species.json` dataset in memory using the same tokenized/prefix/vibe scoring.
-  * **DB Versioning & Concurrency Lock**: `initSpeciesDb()` uses a singleton `dbInitPromise` lock and checks bundled `DB_VERSION` so production app upgrades cleanly refresh `species.db`.
+  * **Native (`expo-sqlite`)**: Queries `assets/species.db` (396 species across 112 regions, `float[3072]` embeddings stored at build time) using **SQLite FTS5/BM25** full-text ranking paired with tokenized, prefix, and botanical trait/vibe scoring. Zero outbound requests or client-side Gemini API keys exist in the app.
+  * **Web Fallback**: Queries `lib/data/species.json` in memory with the same scoring and filters.
+  * **DB Versioning & Concurrency Lock**: `initSpeciesDb()` uses a singleton lock and `DB_VERSION = 2` on read-only `assets/species.db` (user Herbarium data lives separately in `herbarium.db`).
 
 ---
 
-## 4. Travel Mode & Dev Diagnostics UX
+## 5. 112-Region Atlas (Travel Mode) & `__DEV__` Diagnostics
 
-### User Flow
-* **Travel Mode (Premium Pass)**: Subscribers and Lifetime VIP pass holders can open Travel Mode to explore native flowers across other supported regions locally without changing device GPS permissions.
-* **Developer Diagnostics (`__DEV__` Only)**: In development builds (`__DEV__`), tapping the top-left eyebrow text 5 times opens developer diagnostics; in production builds, this diagnostic menu is gated off so Travel Mode remains properly protected by the Premium Pass paywall.
-* **Features**:
-  * **Quick Select Chips**: Instant buttons to preview supported regions (e.g., `System` (real location), `Default`, `MX-MEX`, `IS`, `RU-MOW`, `CN-BJ`, `CA-ON`, `CA`).
-  * **Custom Region Input**: Text input to enter any supported region code (e.g., `WY`, `AL`, `CA-QC`, `EU-WEST`).
-  * **Behavior**: Applying a region override resets the day offset, loads today's flower for the selected region (with `"default"` CDN and offline DB fallbacks), and updates the card UI.
+In v2.0.0, paid **Travel Mode** is fully decoupled from developer diagnostics:
+
+* **Region Atlas (`lib/regionAtlas.ts`, `RegionAtlasModal`)**:
+  * Subscribers and Lifetime VIP pass holders open the dedicated **Region Atlas** to search and browse all **112 regions** derived directly from `lib/data/species.json`, grouped across **United States**, **Canada**, **Latin America**, **Europe**, **Asia**, **Africa**, and **Global**.
+  * Selecting a region resets `dayOffset` and loads that region's daily bloom locally without altering device GPS permissions.
+* **Developer Diagnostics (`DevDiagnosticsModal`, `__DEV__` Only)**:
+  * Strictly isolated behind the 5-tap diagnostic trigger on the top-left eyebrow in `__DEV__` builds only — never shown in production and never opened by Travel Mode users.

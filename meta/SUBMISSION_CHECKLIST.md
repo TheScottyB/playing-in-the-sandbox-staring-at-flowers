@@ -1,148 +1,86 @@
 # App Store Submission Checklist
 
-This document tracks all requirements for submitting "Specimen Sandbox" to the App Store. Updated for v1.3.0 (daily AI-generated native flower, offline species search, and Premium Pass).
+This document tracks requirements for submitting **Specimen Sandbox v2.0.0** (*Field Journal & Herbarium*) to the App Store.
+
+> Prior release **v1.3.0** (build 38, Submission ID `1c99f0c9-f0c4-4c90-b6d9-4b6a51940f25`) was **approved by Apple on 2026-12-23** (`Pending Developer Release`).
 
 ## App Store Metadata Requirements
 
 - [x] **App Name**: "Specimen Sandbox"
-- [x] **Bundle ID**: com.djscottyb.playinginthesandoxlookingatflowers
+- [x] **Bundle ID**: `com.djscottyb.playinginthesandoxlookingatflowers`
+- [x] **Version / Runtime Version**: `2.0.0` (Android `versionCode`: `3`)
 - [x] **Primary Category**: Entertainment
-- [x] **Secondary Category**: Lifestyle (configured in `app-store-config.json` & `app.json`)
+- [x] **Secondary Category**: Lifestyle (synced in `app-store-config.json` & `app.json`)
 - [x] **Age Rating**: 4+ / Everyone
-- [x] **App Description**: Updated in `app-store-config.json` for the daily-flower product, 100% offline botanical search, and Premium Pass
-- [x] **Keywords**: Updated in `app-store-config.json` to "flowers,native,daily,wildflowers,bloom,nature,seasons,states"
-- [x] **Support URL**: GitHub issues page
+- [x] **App Description & What's New**: Updated in `app-store-config.json` for v2.0.0 (Herbarium, 112-region Atlas, Field Index seasonal search, native Share, 14-entry LRU cache)
+- [x] **Keywords**: `"flowers,native,daily,wildflowers,bloom,nature,seasons,states"` (54 / 100 chars)
+- [x] **Support URL**: GitHub Issues page
 - [x] **Marketing URL**: GitHub repository URL (`app-store-config.json`)
-- [x] **Privacy Policy URL**: https://thescottyb.github.io/playing-in-the-sandbox-staring-at-flowers/privacy.html (includes location, offline search, GitHub Pages CDN, and RevenueCat/Apple/Google IAP disclosures)
+- [x] **Privacy Policy URL**: `https://thescottyb.github.io/playing-in-the-sandbox-staring-at-flowers/privacy.html`
 
 ## Permissions
 
-- [x] **NSLocationWhenInUseUsageDescription** added to `ios.infoPlist` ("Your region is used once to show flowers native to your area. It is never shared.")
+- [x] **NSLocationWhenInUseUsageDescription** in `ios.infoPlist` ("Your region is used once to show flowers native to your area. It is never shared.")
 - [x] **`expo-location` plugin** registered in `app.json` with matching `locationWhenInUsePermission` string
-- [ ] **App Privacy questionnaire** in App Store Connect declares:
+- [ ] **App Privacy questionnaire** in App Store Connect confirms:
   - Coarse Location: local-only resolution to region code, not linked to user, not used for tracking, not transmitted off-device
-  - Purchases: In-App Purchase history/receipt verification handled by Apple App Store / Google Play Billing and synced anonymously via RevenueCat (not linked to user identity, App Functionality only)
-  - Search History / Queries: None collected (botanical search runs 100% offline via bundled SQLite FTS5/BM25 with zero queries sent off-device)
+  - Purchases: In-App Purchase receipt verification handled by Apple App Store / Google Play Billing and synced anonymously via RevenueCat (App Functionality only)
+  - Search History & Herbarium Notes: None collected (100% offline on-device SQLite FTS5/BM25 + dedicated local `herbarium.db`)
 
 ## Compliance Documentation
 
-- [x] **Export Compliance**:
-  - [x] App uses only exempt encryption (standard HTTPS)
-  - [x] ITSAppUsesNonExemptEncryption set to false in `app.json`
-  - [x] Documented in ENCRYPTION_NOTICE.md
-
-- [x] **Digital Services Act (EU) Compliance**:
-  - [x] Company/developer information provided
-  - [x] Data processing information provided
-  - [x] Documented in DSA_COMPLIANCE.md
-
-- [ ] **AI-generated content & offline search disclosure**:
-  - [ ] App Privacy notes include: daily flower images are generated server-side by `gemini-3.1-flash-image` / `gemini-3.1-flash-lite-image`; in-app species search runs 100% offline via SQLite FTS5/BM25 with zero client-side Gemini API keys or user input sent to Gemini
-
-- [x] **Content Rights**: Original code + AI-generated imagery (developer-owned per Google AI Studio terms)
+- [x] **Export Compliance**: `ITSAppUsesNonExemptEncryption: false` in `app.json`; documented in `meta/ENCRYPTION_NOTICE.md`
+- [x] **Digital Services Act (EU) Compliance**: documented in `meta/DSA_COMPLIANCE.md`
+- [x] **Content Rights**: Original code + AI-generated imagery (`gemini-3.1-flash-lite-image` / `gemini-3.1-flash-image`, server-side only; zero client-side Gemini API keys or outbound search calls)
+- [x] **Privacy Disclosures**: `meta/PRIVACY.md` and `docs/privacy.html` aligned on offline search, RevenueCat, and local storage (sync `docs/privacy.html` Herbarium sentence prior to publishing v2.0.0 if updating hosted HTML)
 
 ## Asset Requirements
 
-- [ ] **App Icon**:
-  - [x] 1024×1024 icon created
-  - [ ] Verify icon meets Apple's guidelines
-  - [ ] Verify icon displays properly on different backgrounds
-
-- [ ] **Screenshots** (must be recaptured against new daily-flower UI — see SCREENSHOTS.md):
-  - [ ] iPhone 6.5"+ (1290 × 2796 px) — 3-7 screenshots
-  - [ ] iPad 12.9" (2048 × 2732 px) — 3-7 screenshots
-  - [ ] All screenshots show today's flower, yesterday's flower, and a different region as the first 3
-
-- [ ] **App Preview Video** (Optional): 15-30 sec demo of the daily ritual
+- [x] **App Icon**: 1024×1024 px (`assets/icons/icon-1024.png`)
+- [ ] **v2.0.0 Screenshots** (recapture against Field Journal & Herbarium UI — see `meta/SCREENSHOTS.md`):
+  - [ ] iPhone 6.5"+ (1290 × 2796 px) — 3–5+ screenshots (Today, Herbarium, 112-region Atlas, Field Index, Yesterday)
+  - [ ] iPad 12.9" (2048 × 2732 px) — 3–5+ screenshots
+- [ ] **App Preview Video** (Optional)
 
 ## Technical Requirements
 
-- [x] **Build Configuration**:
-  - [x] Development profile configured
-  - [x] Production profile configured
-  - [x] Preview profile configured
-
-- [ ] **Device Compatibility**:
-  - [x] iOS 15.1+ compatibility
-  - [ ] iPad layout verified
-  - [ ] iPhone layout verified on hardware
-  - [ ] Performance testing on older devices
-
-- [x] **Code Signing**:
-  - [x] Distribution certificate created
-  - [x] Provisioning profiles configured
-
-- [x] **Privacy Declarations**:
-  - [x] Location-data usage documented in PRIVACY.md and `docs/privacy.html`
+- [x] **Toolchain**: Expo SDK 56, React Native `0.85.3`, React `19.2.3`, Node `22.18.0`, pnpm `11.2.2`
+- [x] **iOS Deployment Target**: `16.4+` (local `ios/Podfile` and `plugins/withPodsDeploymentTarget.js` reconciled; Xcode `27.2`)
+- [x] **Build Profiles**: `development`, `development-simulator`, `preview`, `production` configured in `eas.json` (`sdk-56` iOS image)
+- [x] **Code Signing**: Distribution certificate & provisioning profile configured
+- [x] **Static Verification Gates**: `pnpm typecheck`, `pnpm run lint`, `pnpm db:smoke`, `node scripts/build-daily-manifest.mjs --check`, `pnpm test`, `pnpm exec expo export --platform web`
+- [ ] **Hardware & Tablet QA**: Verify iPhone + iPad layout, VoiceOver labels, and v1.3.0 → v2.0.0 upgrade path (separate `herbarium.db` init + legacy LRU cache migration)
 
 ## Functional Testing
 
-- [ ] **Core Functionality**:
-  - [ ] First-launch location permission prompt fires
-  - [ ] Permission granted → resolved state cached, today's flower fetches and renders
-  - [ ] Permission denied → falls back to `default` bucket gracefully
-  - [ ] Outside US → falls back to `default` bucket gracefully
-  - [ ] ±6-day back-navigation works
-  - [ ] Test under slow network
-  - [ ] Test with no published flower for today (404 → friendly error UI)
+- [ ] First-launch location permission prompt & denied `default` fallback
+- [ ] Airplane-mode cold launch → 14-entry LRU cache or 3,215-entry archive fallback → `BotanicalSpecimenPlate` if unphotographed
+- [ ] Yesterday/Today navigation (`dayOffset` `0..-6`)
+- [ ] Herbarium: press specimen, edit one-line field note, persist across restart, unpress, test 10-specimen free cap + re-press at limit
+- [ ] Field Index Explorer: FTS5/BM25 query + all seasonal filter chips + exact species detail navigation
+- [ ] 112-region Atlas: search/group browsing + Travel Mode gating (never opens `DevDiagnosticsModal` in prod)
+- [ ] Native Share sheet on home card, detail screen, and Herbarium
+- [ ] Deep-link cold open to `/flower-detail` → back button navigates safely to `/`
+- [ ] RevenueCat sandbox purchase, upgrade, and restore flow
+- [ ] VoiceOver & dark/light appearance check
 
-- [ ] **User Experience**:
-  - [ ] Dark/light mode transitions
-  - [ ] Accessibility (VoiceOver) on flower card
-  - [ ] Image alt-text from common name + latin name
+## Backend & CDN Readiness
 
-- [ ] **Performance**:
-  - [ ] App size optimization
-  - [ ] Cold/warm startup times
-  - [ ] Memory under low-memory conditions
-
-## Backend Readiness
-
-- [ ] **`GEMINI_API_KEY`** added to repo Secrets
-- [ ] **GitHub Pages** enabled from `docs/` on `main`
-- [ ] **First 7 days** of flowers pre-generated for all 112 regions (avoid 404 on launch day)
-- [ ] **Cron job** verified: at least 3 successful daily runs
-- [ ] **Pages CDN URL** verified: `https://thescottyb.github.io/playing-in-the-sandbox-staring-at-flowers/daily/{region}/{date}.{png,jpg,json}` resolves
+- [x] **Archive Manifest**: 3,215 `.jpg` entries across 112 regions (`docs/daily/manifest.json` + `lib/data/dailyArchive.ts`, 672 unique legacy blooms preserved)
+- [x] **Cost Guardrail**: `.github/workflows/generate-daily.yml` defaults to `--us-only` (51 US states), JPEG-direct encoding (85%), `MAX_IMAGES` circuit breaker, and fail-fast billing/quota stop
+- [ ] **AI Studio Credits**: Top up prepayment credits before re-enabling scheduled daily cron
+- [ ] **Off-Git CDN (R2-ready)**: Configure Cloudflare R2 / S3 bucket and set `EXPO_PUBLIC_CDN_BASE_URL` (GitHub Pages remains fallback until cutover)
+- [ ] **Cron Smoke**: Confirm at least 3 consecutive clean daily runs after re-enabling
 
 ## Build and Submission
 
-- [ ] **Final Build**:
-  - [ ] Production build created via EAS
-  - [ ] All console logs and debug code removed
-  - [ ] Build tested on physical device
-
-- [ ] **App Store Connect**:
-  - [ ] All required fields completed
-  - [ ] Build uploaded
-  - [ ] Screenshots uploaded (recaptured)
-  - [ ] Privacy questionnaire completed (location disclosure)
-  - [ ] Reviewer notes explaining one-shot location + cached-only behavior + AI-generated images
-  - [ ] Release information filled out
-
-## Post-Submission
-
-- [ ] **TestFlight Testing**:
-  - [ ] Internal testing group created
-  - [ ] External testing group created (optional)
-
-- [ ] **Launch Plan**:
-  - [ ] Release date determined
-  - [ ] Cron monitored for first week
-  - [ ] Support response plan in place
-
-## Notes
-
-- Upgraded to Expo SDK 56 / React Native 0.85.3 / React 19.2
-- Pivoted to daily AI-generated native flower product (v1.2.0 on 2026-04-25; v1.3.0 adds Premium Pass IAPs, 112 regions, and 100% offline SQLite FTS5/BM25 species search)
-- The app's only network calls are: GitHub Pages static CDN image/JSON fetches and RevenueCat / Apple App Store / Google Play Billing IAP validation & restore (`expo-location` reverse-geocode resolves on-device and offline species search makes zero network calls)
-- **Remaining blockers before submission**:
-  1. Recapture screenshots against new daily-flower UI
-  2. Pre-generate first 7 days of flowers in GH Pages
-  3. Verify cron has run cleanly at least 3 times
-  4. VoiceOver pass on `app/index.tsx` flower card
-  5. Update App Store Connect metadata: keywords, secondary category, privacy questionnaire (location + anonymous purchases)
-  6. Production EAS build + physical device test
+- [ ] All CI checks green on live GitHub Actions PR
+- [ ] Production EAS build created (`eas build -p ios --profile production`)
+- [ ] 24h internal TestFlight soak (including v1.3.0 upgrade path)
+- [ ] App Store Connect metadata, What's New, screenshots, and review notes updated
+- [ ] Owner approval before submitting externally (`automaticRelease: false`)
+- [ ] GitHub Release `v2.0.0` tagged on `main`
 
 ---
 
-Last Updated: November 26, 2026
+Last Updated: December 24, 2026
