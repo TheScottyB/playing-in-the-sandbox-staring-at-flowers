@@ -1,28 +1,39 @@
 # Deployment
 
-Step-by-step for shipping to TestFlight + Google Play Store internal track. This is the RC1 delivery path.
+Step-by-step guide for shipping **Specimen Sandbox v2.0.0** to TestFlight, App Store Connect, and Google Play internal track.
 
 ## Prerequisites
 
-- `eas-cli` installed: `pnpm add -g eas-cli`
-- Logged in: `eas login`
+- `eas-cli` installed (`pnpm add -g eas-cli`) and signed in (`eas login`)
+- Toolchain: Node `22.18.0`, pnpm `11.2.2`, Expo SDK `56`, React Native `0.85.3`, Xcode `27.2` (iOS `16.4+` deployment target)
 - Apple credentials configured via `eas credentials` → iOS → distribution cert + provisioning profile
-- Google service account JSON at `./google-service-account.json` (gitignored). To create: Play Console → Setup → API access → grant a new service account.
+- Google service account JSON at `./google-service-account.json` (gitignored) for Play Store uploads
 
-## iOS — TestFlight
+## Pre-Build Verification Gates
+
+Run all gates matching `.github/workflows/ci.yml` before triggering a production build:
 
 ```bash
-# production build, auto-increment build number, submit to App Store Connect
+pnpm typecheck
+pnpm run lint
+pnpm db:smoke
+node scripts/build-daily-manifest.mjs --check
+pnpm test
+pnpm exec expo export --platform web
+```
+
+Confirm GitHub Actions `CI` is green on the release PR before tagging or building.
+
+## iOS — TestFlight & App Store
+
+```bash
+# Production build (uses eas.json sdk-56 image, auto-incremented remote build number)
 eas build -p ios --profile production --submit
 ```
 
-This consumes `submit.production.ios` in `eas.json` (Apple ID + ASC App ID + Team ID already wired). When the build finishes processing, Apple emails you. The build then appears in TestFlight → Internal Testing. Add tester emails there.
+`submit.production.ios` in `eas.json` submits directly to App Store Connect (TestFlight → Internal Testing). Keep `automaticRelease: false` in `app-store-config.json` so release timing stays manual.
 
-Shortcut for iOS-only flow:
-
-```bash
-pnpm exec testflight
-```
+> Note: Prior approved release **v1.3.0** (build 38, Submission `1c99f0c9-f0c4-4c90-b6d9-4b6a51940f25`, approved 2026-12-23) is `Pending Developer Release`. Release v1.3.0 or verify transition before submitting v2.0.0.
 
 ## Android — Internal Track
 
@@ -30,88 +41,77 @@ pnpm exec testflight
 eas build -p android --profile production --submit
 ```
 
-Uploads the AAB to Play Console's `internal` track (per `submit.production.android.track`). `releaseStatus: "draft"` means the release lands as a draft — promote to live in Play Console UI. To widen the audience later, move through: `internal` → `closed` → `open` → `production`.
+Uploads the AAB to Play Console's `internal` track (`releaseStatus: "draft"`). Promote in Play Console UI: `internal` → `closed` → `open` → `production`.
 
-## Version management
+## Version Management
 
-`appVersionSource: "remote"` in `eas.json` means EAS owns build numbers. Bump display version in `app.json` (`expo.version` and `expo.runtimeVersion`) for human-visible changes; build numbers auto-increment per build.
+`appVersionSource: "remote"` in `eas.json` lets EAS own iOS build numbers. For display versions, keep these four fields in lockstep:
+- `package.json` → `"version": "2.0.0"`
+- `app.json` → `"expo.version": "2.0.0"` and `"expo.runtimeVersion": "2.0.0"`
+- `app.json` → `"expo.android.versionCode": 3` (bump monotonically for each Play upload)
+- `app-store-config.json` → `"apple.version": "2.0.0"`
 
 ```bash
-# Inspect current version numbers
+# Inspect remote EAS build numbers
 eas build:version:get -p ios
 eas build:version:get -p android
-
-# Manually set a build number (rarely needed)
-eas build:version:set -p ios --build-number 42
 ```
 
-## OTA updates (EAS Update)
+## Off-Git Daily CDN Configuration (R2-Ready)
 
-The app is wired to `https://u.expo.dev/e8192c1a-...` via `expo-updates`. For an in-flight beta:
+`lib/dailyFlower.ts` resolves `CDN_BASE_URL` from `EXPO_PUBLIC_CDN_BASE_URL` (trailing slash trimmed), falling back to the GitHub Pages `/daily` URL if unset.
+
+- When switching to Cloudflare R2 / S3, set `EXPO_PUBLIC_CDN_BASE_URL` in your EAS build environment/profile (e.g., `eas.json` or EAS Secrets) before building.
+- Keep `docs/privacy.html`, `docs/terms.html`, and the legacy `docs/daily/` archive online on GitHub Pages so shipped v1.3.0 binaries continue working without interruption.
+
+## OTA Updates (EAS Update)
+
+The app points to `https://u.expo.dev/e8192c1a-82b3-4aa0-bca3-65437def1fc6` via `expo-updates`.
 
 ```bash
-# Ship a JS / asset update to the production channel
-eas update --channel production --message "what changed"
+# Ship a JS / asset-only update matching the current runtimeVersion
+eas update --channel production --message "describe change"
 ```
 
-Beta testers receive the update on next app launch (the `update-on-push.yml` EAS workflow does this automatically on every push to `main`).
-
-**Limit**: OTA updates can only ship JS + asset changes. Anything that needs a native rebuild (new dep, new plugin, new permission) requires `eas build` again. Bumping `app.json.expo.runtimeVersion` is what tells the OTA system "this update isn't compatible with old binaries" — it should match a fresh build.
+**Limit**: OTA updates cannot carry native module, plugin, permission, or deployment-target changes. Bumping `app.json.expo.runtimeVersion` (`2.0.0`) isolates OTA traffic from older v1.3.0 binaries.
 
 ## Monitoring
 
 ```bash
-# Recent builds + statuses
+# Recent builds and submission attempts
 eas build:list
-
-# Recent submission attempts
 eas submit:list
 
-# Latest OTA updates on a branch
-eas update:list --branch production --json | jq '.currentPage[0]'
-```
+# Channel health for v2.0.0 runtime
+eas channel:insights --channel production --runtime-version 2.0.0
 
-Per the `eas-update-insights` Expo skill — channel health:
-
-```bash
-eas channel:insights --channel production --runtime-version 1.1.1
-```
-
-Returns:
-- `embeddedUpdateTotalUniqueUsers` — users on the binary build (no OTA picked up yet)
-- `otaTotalUniqueUsers` — users on the latest OTA
-- `mostPopularUpdates[]` — which updates are pulling traffic
-
-Per-update health (crash rate, install counts):
-
-```bash
+# Per-update crash rate and installs
 GROUP=$(eas update:list --branch production --json --non-interactive | jq -r '.currentPage[0].group')
 eas update:insights "$GROUP" --json --non-interactive \
   | jq '.platforms[] | {platform, installs: .totals.installs, crashRate: .totals.crashRatePercent}'
 ```
 
-If crash rate > 1%, investigate via TestFlight crash reports / Play Console vitals. May warrant an OTA fix or a new build.
+Investigate via TestFlight crash reports / Play Console vitals if crash rate exceeds 1%.
 
-## Tester invites
+## Tester Invites
 
 ### TestFlight (iOS)
-
 1. App Store Connect → TestFlight → Internal Testing
-2. Add testers by email (max 100 internal testers)
-3. Testers get an email + TestFlight push to install
+2. Add internal testers by email (up to 100)
 
-### Internal track (Android)
-
+### Internal Track (Android)
 1. Play Console → Internal testing → Testers
-2. Add a tester list (Google Group or email addresses)
-3. Share the opt-in URL from the Testers tab — testers must opt in BEFORE the build is visible to them
+2. Share the opt-in URL before testers try to install
 
-## RC1 acceptance
+## v2.0.0 Release Acceptance Checklist
 
-A build is acceptable to ship to RC1 testers when:
+- [ ] All pre-build verification gates pass locally and in live GitHub Actions CI
+- [ ] v1.3.0 → v2.0.0 upgrade tested (`herbarium.db` init isolated from `assets/species.db` `DB_VERSION = 2` + legacy LRU cache migration)
+- [ ] Offline smoke pass: airplane-mode launch, LRU cache, archive fallback, `BotanicalSpecimenPlate`, deep-link back guard
+- [ ] Feature smoke pass: Herbarium press/note/limit/Share, 112-region Atlas, Field Index seasonal filters, RevenueCat sandbox purchase & restore
+- [ ] Internal TestFlight / Play soak (≥24h crash-free)
+- [ ] Owner approval before App Store Connect submission and GitHub Release `v2.0.0` tag
 
-- [ ] Built on `main`, tag `appA-rc1` applied
-- [ ] EAS submission succeeded on both platforms
-- [ ] No P0 lint or typecheck errors
-- [ ] Manual smoke pass: offline experience, location flow, flip-to-back, navigation to flower-detail and back
-- [ ] ≥1 external tester on each platform installs and runs for 24h crash-free
+---
+
+Last Updated: December 24, 2026

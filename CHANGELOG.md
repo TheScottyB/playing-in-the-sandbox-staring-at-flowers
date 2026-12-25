@@ -2,6 +2,59 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.0] - 2026-12-24
+
+"Field Journal & Herbarium" — expands the daily native bloom ritual into an offline-first field notebook with a personal Herbarium, dedicated 112-region Atlas, seasonal Field Index search, native Share, and R2-ready off-git CDN pipeline.
+
+### Added
+- **Personal Herbarium (`lib/herbarium.ts`, `HerbariumSheet`)**: Press daily or indexed specimens into a 100% local, on-device SQLite database (`herbarium.db`, `PRAGMA user_version = 1`, with AsyncStorage fallback on Web) kept separate from `assets/species.db` (`DB_VERSION = 2`) so future seed DB upgrades never wipe user data. Supports editable one-line field notes, unpressing, native Share, re-pressing already-saved specimens at the limit, and `FREE_HERBARIUM_LIMIT = 10` (unlimited with Premium Pass).
+- **112-Region Atlas (`lib/regionAtlas.ts`, `RegionAtlasModal`)**: Dedicated, searchable atlas derived directly from all 112 keys in `lib/data/species.json`, grouped across United States, Canada, Latin America, Europe, Asia, Africa, and Global. Decouples paid Travel Mode completely from `__DEV__` developer diagnostics (`DevDiagnosticsModal`).
+- **Field Index Explorer (`FieldIndexModal`)**: Upgraded 100% offline botanical search backed by SQLite FTS5/BM25 with filter chips (`All`, `In Bloom Now`, `Spring`, `Summer`, `Autumn`, `Winter`, `My Region`), bloom-season ranges, region names, and archive thumbnail or specimen-plate indicators.
+- **Native Share**: Built-in `Share.share(...)` actions on the home specimen card, detail screen, and Herbarium (common name, Latin name, region, and botanical note — zero extra native dependencies).
+- **14-Entry Offline LRU Cache**: Per-`(region, date)` 14-entry LRU cache in `AsyncStorage` (`getCachedDailyFlower` / `saveCachedDailyFlower`) with seamless legacy single-slot migration for upgrades from v1.3.0.
+- **Botanical Specimen Plate (`BotanicalSpecimenPlate`)**: Tasteful cream/ink typographic fallback plate with bloom-season bar used whenever no photo is cached or remote images fail (preventing wrong-species California Poppy misattribution).
+- **Archive Lookup Helper**: `archivePhotoEntryForLatin(latin, preferredRegion?)` returns rich metadata (`{ imageUrl, alternateImageUrl?, date, region }`) across the 3,215-entry manifest while preserving legacy `archivePhotoForLatin` (`string | null`).
+- **R2-Ready Off-Git CDN Support**: `CDN_BASE_URL` reads `EXPO_PUBLIC_CDN_BASE_URL` with fallback to the GitHub Pages CDN URL so future deploys can switch to Cloudflare R2 / S3 without breaking shipped binaries.
+- **Pipeline Cost & Integrity Safeguards**: JPEG-direct daily image generation (85% quality, no rolling PNG buffer), accurate per-model cost logging (`gemini-3.1-flash-lite-image` / `gemini-3.1-flash-image`), `MAX_IMAGES` circuit breaker, fail-fast billing/quota stop, and `scripts/build-daily-manifest.mjs --check` drift verification.
+- **v2.0.0 Test Coverage**: Added `tests/unit/v2-*.test.mjs` covering the 14-entry LRU cache, `archivePhotoEntryForLatin`, `herbarium.db` CRUD/notes/limit enforcement, Region Atlas 112-key parity, manifest `--check`, and pipeline circuit breakers.
+
+### Changed
+- **Home Screen Decomposition**: Broke `app/index.tsx` into focused components and hooks (`SpecimenCard`, `BotanicalSpecimenPlate`, `RegionAtlasModal`, `FieldIndexModal`, `HerbariumSheet`, `DevDiagnosticsModal`, `useDailySpecimen`).
+- **Voice & Brand Token Polish**: Aligned styles in `home.styles.ts` and `flower-detail.styles.ts` with `shared/constants/brand.ts` (`PALETTE`, `TYPE`, `RADIUS`, `EYEBROW`), removed off-voice emojis from buttons/headers per `meta/VOICE.md`, and updated `"iTunes Account"` to `"Apple Account"` in `PremiumModal.tsx` and `docs/terms.html`.
+- **Deep-Link Safe Navigation**: Guarded close/back navigation in `app/flower-detail.tsx` with `router.canGoBack() ? router.back() : router.replace("/")`.
+- **CI Gates & iOS Deployment Target**: Expanded `.github/workflows/ci.yml` with `node scripts/build-daily-manifest.mjs --check` and `pnpm exec expo export --platform web`; reconciled `plugins/withPodsDeploymentTarget.js` to iOS `16.4` (matching local `ios/Podfile`).
+- **Version & Store Metadata**: Bumped `package.json`, `app.json` (`version` & `runtimeVersion`), and `app-store-config.json` to `2.0.0`, and `android.versionCode` to `3`.
+
+---
+
+## [1.3.0] - 2026-12-23
+
+Apple approved iOS v1.3.0 (build 38, Submission ID `1c99f0c9-f0c4-4c90-b6d9-4b6a51940f25`, `Pending Developer Release`) on 2026-12-23.
+
+### Added
+- **App Review 2.1 Archive Fallback (PR #19)**: Always displays a real flower photo using a 3,215-entry manifest (`docs/daily/manifest.json` + bundled `lib/data/dailyArchive.ts`) across 112 regions, cascading from region-matched cache → live/bundled archive photo → offline SQLite species → California Poppy default.
+- **100% Offline Botanical Search (FTS5/BM25)**: Pre-compiled `assets/species.db` (`DB_VERSION = 2`, 396 species across 112 regions, `float[3072]` embeddings) with SQLite FTS5/BM25 full-text ranking, synonym/trait scoring, and in-memory Web fallback.
+- **Premium Pass & Founders Edition**: Added RevenueCat-backed optional IAPs — Monthly (`$4.99/mo`), Annual (`$29.99/yr`), and Founders Edition Lifetime VIP (`$99.99`, reduced from `$599.99`).
+- **350-Test Automated Suite**: Added 100 unit tests (`tests/unit/`) and 250 requirement-driven E2E verification tests (`tests/e2e/`), including hermetic App Store Connect kit stubs for CI (`tests/e2e/helpers/sandbox.mjs`).
+
+### Changed
+- **Preserved 672 Unique Historical Blooms**: Batch-converted 672 unique `.webp` blooms (`2026-04-19`–`2026-05-16`) that lacked `.jpg` counterparts to 85% quality `.jpg` before removing legacy `.webp` files, bringing the archive to 3,215 `.jpg` entries across 112 regions.
+- **RevenueCat Hardening**: Added singleton `initPurchases()` with safe retry, `isConfigured` gating, `subscribeToPremiumUpdates()`, `checkPremiumStatusWithVerification()`, serialized `withQuotaLock()`, and disabled paywall CTA on `offeringsError`.
+- **Daily Pipeline Guardrail**: Added `--us-only` default guardrail (51 US states) to `.github/workflows/generate-daily.yml` (overridable via `us_only: false` or explicit `states`).
+- **EAS & Xcode Alignment**: Pinned iOS build image in `eas.json` to `"sdk-56"` and added `./plugins/withPodsDeploymentTarget`. Upgraded runtime baseline to Expo SDK 56, React Native `0.85.3`, and React `19.2.3`.
+
+### Fixed
+- **Client Gemini Key Removal**: Removed all client-side `EXPO_PUBLIC_GEMINI_API_KEY` reads and outbound Gemini API calls from `lib/speciesDb.ts` (zero client API keys in app code).
+- **Embedding Dimension Mismatch**: Corrected `EMBEDDING_DIM` from `768` to `3072` to match `assets/species.db` (`12,288`-byte Float32 vectors).
+- **Compliance & Image Extension Resolution**: Fixed `app.json` compliance doc paths (`./meta/ENCRYPTION_NOTICE.md`, `./meta/DSA_COMPLIANCE.md`), added `imageExt` sidecar preference and alternate `.png`/`.jpg` retry, and fixed UTC day-cutoff math.
+- **CI Hygiene**: Removed unconditional `EXPO_PUBLIC_SCREENSHOT_MODE` render log in `app/_layout.tsx` and eliminated cross-platform `filter: "blur(80px)"` warning in `PremiumModal.tsx`.
+
+### Removed
+- **Repository Bloat Cleanup**: Removed tracked `shared/design-assets/` (844 `.png` files) and legacy `docs/daily/**/*.webp` (828 files, after converting the 672 unique blooms to `.jpg`), and added `docs/daily/**/*.webp` to `.gitignore`.
+- **Unused Dependency**: Removed `react-native-flip-card` and its ambient type shim in favor of `ModernFlipCard.tsx`.
+
+---
+
 ## [1.2.0] - 2026-05-22
 
 ### Added

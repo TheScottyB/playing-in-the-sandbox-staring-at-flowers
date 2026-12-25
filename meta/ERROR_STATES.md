@@ -1,35 +1,45 @@
 # Error states
 
-Every place the app can fail, the expected user-facing behavior, and the
-implementation status. Use this as the spec when verifying offline /
-degraded behavior during QA.
+Every place the app can fail, the expected user-facing behavior, and the v2.0.0 implementation status. Use this as the spec when verifying offline and degraded behavior during QA.
 
 ## Inventory
 
-| Failure | Surface | Current behavior | Target for RC1 | Status |
-|---|---|---|---|---|
-| Daily JSON 404 (`FlowerFetchError.status === 404`) | Home | "Coming soon to your area" error placeholder | Same — legitimate "no flower for this date" | ✅ shipped |
-| Daily JSON 5xx (`FlowerFetchError.status >= 500`) | Home | Falls through to `getDefaultFlower(date)` silently | Retry once with 1.5s backoff before falling through | 🚧 Task 3.4 |
-| Network unreachable (fetch TypeError) | Home | Same as 5xx (silent fallback) | Explicit OFFLINE state + bundled fallback with `OFFLINE · ARCHIVE` badge | 🚧 Task 3.4 |
-| Location permission denied | Home → location update | `Alert.alert("Location access is off", …, [..., "Open Settings"])` | Same. Document for App Store reviewer in privacy text. | ✅ shipped |
-| Region not in `STATE_NAME_TO_CODE` | Home (region resolve) | Returns `null` → falls back to `default` bucket | Same. The default bucket has its own daily flower. | ✅ shipped |
-| Image fails to load — remote URL 404 | Home / detail | `expo-image` shows blank `cardstock` background | Add fallback: use `assets/defaults/{timeOfDay}.png` | ⚠️ deferred (not blocking RC1) |
-| Image fails to load — network error | Home / detail | Same as above | Same | ⚠️ deferred |
-| Deep link to `/flower-detail` without prior history | Detail close button | `router.back()` no-ops on some platforms | Guard with `canGoBack() ? back() : replace('/')` | ⚠️ deferred — no deep-linking entry exists in RC1 |
+| Failure | Surface | v2.0.0 Behavior | Status |
+|---|---|---|---|
+| Daily JSON 404 (`FlowerFetchError.status === 404`) | Home | Falls through offline cascade: 14-entry per-`(region, date)` LRU cache → 3,215-entry archive photo (`FROM THE ARCHIVE`) → offline SQLite species + `BotanicalSpecimenPlate` | Shipped |
+| Daily JSON 5xx (`FlowerFetchError.status >= 500`) | Home | Same graceful fallback cascade — never blocks the home screen with a dead error card | Shipped |
+| Network unreachable / offline cold launch | Home | Serves matching entry from 14-entry LRU cache (`OFFLINE · ARCHIVE` badge) or bundled archive photo / offline SQLite species with `BotanicalSpecimenPlate` | Shipped |
+| Location permission denied | Home → Update location | `Alert.alert` explaining one-shot local region lookup with an `Open Settings` shortcut; falls back to `default` bucket | Shipped |
+| Region not in `STATE_NAME_TO_CODE` | Home (region resolve) | Falls back cleanly to `default` regional bucket | Shipped |
+| Image fails to load — primary extension 404 | Home / Detail | Retries alternate `.jpg`/`.png` extension (`alternateImageUrlFor`) | Shipped |
+| Image fails to load — both extensions fail or unphotographed species | Home (`SpecimenCard`) / Detail | Looks up `archivePhotoEntryForLatin(latin, preferredRegion?)`; if still unavailable, renders typographic **`BotanicalSpecimenPlate`** (cream/ink plate + bloom-season bar) — never misattributes a wrong-species California Poppy image | Shipped |
+| Deep link / cold open to `/flower-detail` without prior history | Detail close button | Guarded with `router.canGoBack() ? router.back() : router.replace("/")` | Shipped |
+| Herbarium free limit reached (`limit_reached`) | Herbarium / Home / Detail | `pressSpecimen()` returns `{ ok: false, reason: "limit_reached", limit: 10 }` and surfaces a quiet upgrade prompt. Re-pressing or editing notes on an already-saved specimen always succeeds even at the limit. | Shipped |
+| RevenueCat offerings unavailable (`offeringsError`) | Paywall (`PremiumModal`) | Displays error copy and disables purchase CTA to avoid silent no-ops | Shipped |
+| Client Gemini key / outbound search | Field Index | Eliminated — Field Index runs 100% offline via SQLite FTS5/BM25 (Web: in-memory `species.json`) | Shipped |
 
-## Implementation pointers
+## Implementation Pointers
 
-- `FlowerFetchError`: `lib/dailyFlower.ts:40`. Throws on `!sidecar.ok` at line 68.
-- Current `catch` in `app/index.tsx:108-119`: distinguishes 404 from everything else; falls through to `getDefaultFlower(date)` on non-404. **No retry yet.**
-- `getDefaultFlower(date)`: in `lib/dailyFlower.ts` (not shown in this file but referenced). Returns a bundled fallback. Should set `isDefault: true` on the returned object (Task 3.5 verifies).
-- The `<View style={styles.fallbackBadge}>` in `app/index.tsx` already renders `OFFLINE · ARCHIVE` when `state.flower.isDefault`. Wiring offline detection just means routing `!online` events into the same code path.
+- **14-Entry Per-`(region, date)` LRU Cache**: `lib/dailyFlower.ts` (`getCachedDailyFlower`, `saveCachedDailyFlower`), wired through `useDailySpecimen`. Migrates the legacy single-slot cache automatically on upgrades from v1.3.0.
+- **Archive & Latin Fallback**: `lib/dailyFlower.ts` (`loadArchiveManifest`, `pickArchiveEntry`, `fetchArchiveFlower`, `alternateImageUrlFor`, `archivePhotoForLatin`, `archivePhotoEntryForLatin`) backed by `docs/daily/manifest.json` + bundled `lib/data/dailyArchive.ts` (**3,215 entries across 112 regions**).
+- **CDN Base URL**: `CDN_BASE_URL` reads `process.env.EXPO_PUBLIC_CDN_BASE_URL` (trailing slash trimmed), defaulting to the GitHub Pages `/daily` URL.
+- **Typographic Plate**: `BotanicalSpecimenPlate` renders species common name, Latin name, region, and bloom-season bar when no photograph is cached.
+- **Herbarium Error Result**: `lib/herbarium.ts` (`FREE_HERBARIUM_LIMIT = 10`) uses a dedicated `herbarium.db` SQLite database (`PRAGMA user_version = 1`, isolated from `assets/species.db` `DB_VERSION = 2`) with an `AsyncStorage` fallback on Web.
+- **Deep-Link Guard**: `app/flower-detail.tsx` checks `router.canGoBack()` before calling `router.back()`.
 
-## Tester checklist (for the closed beta)
+## QA Tester Checklist (v2.0.0)
 
-Before sending a build to TestFlight / Play Internal, manually verify:
+Before shipping to TestFlight / Play Internal, verify:
 
-- [ ] Today's flower hasn't published yet → "Coming soon to your area"
-- [ ] Airplane mode → `OFFLINE · ARCHIVE` badge appears, fallback flower shown
-- [ ] Reconnect from airplane mode → next refresh pulls today's flower
-- [ ] Cold start with no network → fallback flower shown immediately, no spinner-spin-forever
-- [ ] Location permission denied → alert appears with "Open Settings" link
+- [ ] Cold start in airplane mode → loads LRU cache or archive photo immediately with no infinite spinner
+- [ ] Reconnect from airplane mode → refresh pulls live daily bloom and updates the 14-entry LRU cache
+- [ ] Browse >14 `(region, date)` combinations → oldest entry evicts cleanly; legacy v1.3.0 single-slot cache migrates on upgrade
+- [ ] Missing remote image / unphotographed Field Index species → retries alternate ext, tries `archivePhotoEntryForLatin`, falls back to `BotanicalSpecimenPlate` (never shows wrong-species California Poppy)
+- [ ] Cold deep link to `/flower-detail` → Close/Back routes cleanly to `/`
+- [ ] Location permission denied → alert shows `Open Settings` and app uses `default` bucket
+- [ ] Herbarium at 10 pressed specimens (free) → 11th triggers upgrade prompt; editing notes / re-pressing an existing specimen still succeeds
+- [ ] Field Index search offline → FTS5/BM25 query + seasonal filter chips return accurate results with zero network calls
+
+---
+
+Last Updated: December 24, 2026

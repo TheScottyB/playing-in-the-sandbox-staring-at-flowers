@@ -23,8 +23,8 @@ The repository maintains a single active remote branch:
 
 Two automated GitHub Actions workflows are active under `.github/workflows/`:
 
-1. **`.github/workflows/ci.yml`** (`CI`): Runs on `push` and `pull_request` to `main`; executes `pnpm typecheck`, `pnpm lint`, `pnpm db:smoke`, and `node --test tests/unit/*.test.mjs`.
-2. **`.github/workflows/generate-daily.yml`** (`Generate Daily Flowers`): Scheduled daily at `11:00 UTC` (`0 11 * * *`) plus manual `workflow_dispatch`; runs `node scripts/generate-daily.mjs` with `GEMINI_API_KEY` (defaulting to `--us-only` / 51 regions as a cost-spike guardrail unless `us_only: false` or explicit `states` is passed) and commits/pushes updated `docs/daily/` assets to `main`.
+1. **`.github/workflows/ci.yml`** (`CI`): Runs on `push` and `pull_request` to `main`; executes `pnpm typecheck`, `pnpm run lint`, `pnpm db:smoke`, `node scripts/build-daily-manifest.mjs --check`, `pnpm test` (unit + E2E verification suite), and `pnpm exec expo export --platform web`.
+2. **`.github/workflows/generate-daily.yml`** (`Generate Daily Flowers`): Scheduled daily at `11:00 UTC` (`0 11 * * *`) plus manual `workflow_dispatch`; runs `node scripts/generate-daily.mjs` with `GEMINI_API_KEY` (defaulting to `--us-only` / 51 US states as a cost-spike guardrail unless `us_only: false` or explicit `states` is passed). Encodes JPEG-direct (85% quality, no rolling PNG buffer), enforces `MAX_IMAGES` and fail-fast billing/quota circuit breakers, and logs accurate per-model estimates (`gemini-3.1-flash-lite-image` / `gemini-3.1-flash-image`).
 
 ### Commit History Pattern
 
@@ -63,8 +63,8 @@ GitHub Pages is configured to serve from the `docs/` folder on the `main` branch
 
 ### Workflow & Pipeline Improvements
 
-1. **Daily CDN Offload**: Move `docs/daily/` writes off `main` (see Security & Repo Maintenance Runbook below) to stop daily pack growth.
-2. **Automated E2E & iOS Build Verification**: Extend `.github/workflows/ci.yml` (which currently runs `pnpm typecheck`, `pnpm lint`, `pnpm db:smoke`, and `node --test tests/unit/*.test.mjs`) to run `pnpm test:e2e` (macOS/self-hosted runner) and optional EAS/Xcode build checks.
+1. **Daily CDN Offload (R2-Ready)**: Client builds read `EXPO_PUBLIC_CDN_BASE_URL` (falling back to GitHub Pages `/daily`). Move daily cron writes off `main` (see Security & Repo Maintenance Runbook below) to stop daily pack growth.
+2. **Node 24 Action Upgrade**: Keep `pnpm/action-setup` up to date in `.github/workflows/ci.yml` and `generate-daily.yml` (verify live on a PR before merging).
 
 ### Branch Protection Rules
 
@@ -162,5 +162,5 @@ Schedule quarterly reviews of the GitHub workflow to:
 
 ---
 
-*Last updated: November 26, 2026*
+*Last updated: December 24, 2026*
 
