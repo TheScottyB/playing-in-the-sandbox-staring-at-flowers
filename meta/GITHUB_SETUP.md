@@ -24,7 +24,7 @@ The repository maintains a single active remote branch:
 Two automated GitHub Actions workflows are active under `.github/workflows/`:
 
 1. **`.github/workflows/ci.yml`** (`CI`): Runs on `push` and `pull_request` to `main`; executes `pnpm typecheck`, `pnpm lint`, `pnpm db:smoke`, and `node --test tests/unit/*.test.mjs`.
-2. **`.github/workflows/generate-daily.yml`** (`Generate Daily Flowers`): Scheduled daily at `11:00 UTC` (`0 11 * * *`) plus manual `workflow_dispatch`; runs `node scripts/generate-daily.mjs` with `GEMINI_API_KEY` and commits/pushes updated `docs/daily/` assets to `main`.
+2. **`.github/workflows/generate-daily.yml`** (`Generate Daily Flowers`): Scheduled daily at `11:00 UTC` (`0 11 * * *`) plus manual `workflow_dispatch`; runs `node scripts/generate-daily.mjs` with `GEMINI_API_KEY` (defaulting to `--us-only` / 51 regions as a cost-spike guardrail unless `us_only: false` or explicit `states` is passed) and commits/pushes updated `docs/daily/` assets to `main`.
 
 ### Commit History Pattern
 
@@ -106,7 +106,7 @@ Historical commits on `origin/main` (`f3a07c7`, `79f8219`, and `6271691` on `202
 
 ### 2. Coordinated Maintenance-Window `git filter-repo` & Daily CDN Offload (3.72 GiB `.git` Purge)
 
-The `.git` pack currently totals ~3.72 GiB (`docs/daily/` ~2.03 GB across 8,995 blobs from daily PNG->JPG commit/delete churn, plus `shared/design-assets/` ~1.28 GB from commit `89c5d02`). Removing `shared/design-assets/` and legacy WebP images under `docs/daily/` from `HEAD` shrinks working checkouts immediately, but **reclaiming `.git` history requires offloading daily CDN writes off `main` first** (otherwise daily cron commits will re-bloat `.git`).
+The `.git` pack currently totals ~3.72 GiB (`docs/daily/` ~2.03 GB across 8,995 blobs from daily PNG->JPG commit/delete churn, plus `shared/design-assets/` ~1.28 GB from commit `89c5d02`). Removing `shared/design-assets/` and legacy WebP images under `docs/daily/` from `HEAD` (after converting the 672 unique `.webp` blooms from `2026-04-19`–`2026-05-16` to 85% quality `.jpg`, bringing the archive to 3,215 `.jpg` entries across 112 regions) shrinks working checkouts immediately, but **reclaiming `.git` history requires offloading daily CDN writes off `main` first** (otherwise daily cron commits will re-bloat `.git`).
 
 **Step A — Offload Daily CDN Assets off `main` (choose one before rewriting history):**
 - **Option 1 (Recommended — Cloudflare R2 / S3 CDN):** Update `.github/workflows/generate-daily.yml` to upload `docs/daily/` artifacts directly to an R2/S3 bucket (`wrangler r2 object put` / `aws s3 sync`) instead of committing to `main`, and point `PAGES_BASE_URL` in `lib/dailyFlower.ts` to the CDN URL. Keep lightweight HTML (`docs/index.html`, `docs/privacy.html`, `docs/terms.html`) on GitHub Pages.

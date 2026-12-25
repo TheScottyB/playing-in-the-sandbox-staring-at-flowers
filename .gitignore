@@ -47,6 +47,7 @@ credentials.json
 /android/
 credentials/
 shared/design-assets/
+docs/daily/**/*.webp
 
 
 

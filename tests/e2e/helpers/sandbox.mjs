@@ -38,8 +38,102 @@ function prepareSandbox(scriptRelPath, options) {
 
 	if (options.linkEasKit) {
 		const realKit = resolve(REPO_ROOT, "..", "eas-app-store-kit");
+		const kitDest = join(sandbox.dir, "eas-app-store-kit");
 		if (existsSync(realKit)) {
-			symlinkSync(realKit, join(sandbox.dir, "eas-app-store-kit"), "dir");
+			symlinkSync(realKit, kitDest, "dir");
+		} else {
+			// Hermetic stub matching eas-app-store-kit's public surface when the
+			// sibling repo is absent (e.g., GitHub Actions or isolated worktrees).
+			const kitSrc = join(kitDest, "src");
+			mkdirSync(kitSrc, { recursive: true });
+			writeFileSync(
+				join(kitSrc, "index.mjs"),
+				`import { createPrivateKey, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const ASC_BASE_URL = "https://api.appstoreconnect.apple.com/v1";
+
+export class AppStoreConnectError extends Error {
+	constructor(message, status, payload) {
+		super(message);
+		this.name = "AppStoreConnectError";
+		this.status = status;
+		this.payload = payload;
+	}
+}
+
+export function parsePrivateKey(privateKeyText) {
+	return createPrivateKey(privateKeyText);
+}
+
+export async function loadConfig({ projectRoot = process.cwd(), env = process.env } = {}) {
+	const getEnv = (key) => env[key];
+	const inlineKey = getEnv("APP_STORE_CONNECT_PRIVATE_KEY") || getEnv("ASC_PRIVATE_KEY");
+	const keyPath = getEnv("APP_STORE_CONNECT_PRIVATE_KEY_PATH") || getEnv("ASC_PRIVATE_KEY_PATH") || getEnv("ASC_KEY_PATH");
+	let privateKey = inlineKey;
+	if (!privateKey && keyPath) {
+		privateKey = readFileSync(resolve(projectRoot, keyPath), "utf8");
+	}
+	if (privateKey) {
+		privateKey = privateKey.replace(/\\\\n/g, "\\n");
+	}
+	const dryRunRaw = String(getEnv("APP_STORE_DRY_RUN") ?? "").toLowerCase();
+	return {
+		appId: getEnv("APP_STORE_CONNECT_APP_ID") || getEnv("ASC_APP_ID"),
+		keyId: getEnv("APP_STORE_CONNECT_KEY_ID") || getEnv("ASC_KEY_ID"),
+		issuerId: getEnv("APP_STORE_CONNECT_ISSUER_ID") || getEnv("ASC_ISSUER_ID"),
+		privateKey,
+		dryRun: ["1", "true", "yes", "on"].includes(dryRunRaw),
+		quiet: ["1", "true", "yes", "on"].includes(String(getEnv("APP_STORE_QUIET") ?? "").toLowerCase()),
+	};
+}
+
+export class AppStoreConnectClient {
+	constructor({ keyId, issuerId, privateKey, dryRun = false, verbose = false, quiet = false, fetch: fetchImpl } = {}) {
+		this.keyId = keyId;
+		this.issuerId = issuerId;
+		this.privateKey = privateKey;
+		this.dryRun = dryRun;
+		this.verbose = verbose;
+		this.quiet = quiet;
+		this.fetch = fetchImpl ?? globalThis.fetch;
+	}
+	log(msg) {
+		if (!this.quiet) process.stdout.write(\`\${msg}\\n\`);
+	}
+	token() {
+		const now = Math.floor(Date.now() / 1000);
+		const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+		const input = \`\${b64({ alg: "ES256", kid: this.keyId, typ: "JWT" })}.\${b64({ aud: "appstoreconnect-v1", exp: now + 1200, iat: now, iss: this.issuerId })}\`;
+		const sig = sign("sha256", Buffer.from(input), { key: this.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+		return \`\${input}.\${sig}\`;
+	}
+	async request(method, path, { query, body } = {}) {
+		const url = new URL(\`\${ASC_BASE_URL}\${path}\`);
+		for (const [key, value] of Object.entries(query ?? {})) {
+			if (value === undefined || value === null || value === "") continue;
+			url.searchParams.set(key, String(value));
+		}
+		const response = await this.fetch(url, {
+			method,
+			headers: {
+				Authorization: \`Bearer \${this.token()}\`,
+				"Content-Type": "application/json",
+			},
+			body: body ? JSON.stringify(body) : undefined,
+		});
+		const text = await response.text();
+		const payload = text ? JSON.parse(text) : {};
+		if (!response.ok) {
+			throw new AppStoreConnectError(\`\${method} \${path} failed with \${response.status}\`, response.status, payload);
+		}
+		return payload;
+	}
+}
+`,
+				"utf8",
+			);
 		}
 	}
 

@@ -17,6 +17,11 @@ on:
         required: false
         default: false
         type: boolean
+      us_only:
+        description: 'Limit generation to US states + DC (51 regions; set false for all 112 regions)'
+        required: false
+        default: true
+        type: boolean
       dry_run:
         description: 'Skip Gemini API calls, write placeholder files'
         required: false
@@ -58,6 +63,7 @@ jobs:
           INPUT_DATE: ${{ inputs.date }}
           INPUT_STATES: ${{ inputs.states }}
           INPUT_MISSING_ONLY: ${{ inputs.missing_only }}
+          INPUT_US_ONLY: ${{ github.event_name == 'schedule' && 'true' || inputs.us_only }}
         run: |
           ARGS=()
           if [ -n "$INPUT_DATE" ]; then
@@ -68,6 +74,9 @@ jobs:
           fi
           if [ "$INPUT_MISSING_ONLY" = "true" ]; then
             ARGS+=(--missing-only)
+          fi
+          if [ "$INPUT_US_ONLY" != "false" ]; then
+            ARGS+=(--us-only)
           fi
           set -o pipefail
           GEN_STATUS=0
